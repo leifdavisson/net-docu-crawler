@@ -126,6 +126,10 @@ python3 net_crawler.py --snmp --snmp-community public --organize
 
 # Export NetBox/Nautobot bulk CSVs, Containerlab .clab.yml digital twin, and Oxidized/Ansible/Nornir inventories
 python3 net_crawler.py --from-dataset deliverables/<run_dir>/net_docu_crawler_dataset.json --export-all-peers
+
+# Export AND idempotently push directly to a live NetBox 4.x REST API (reads NETBOX_URL / NETBOX_TOKEN)
+NETBOX_URL=https://netbox.example.com NETBOX_TOKEN=<token> \
+  python3 net_crawler.py --from-dataset deliverables/<run_dir>/net_docu_crawler_dataset.json --push-netbox
 ```
 
 ---

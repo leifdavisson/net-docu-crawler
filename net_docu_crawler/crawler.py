@@ -1604,6 +1604,10 @@ class CrawlOptions:
     export_netbox: bool = False
     export_containerlab: bool = False
     export_inventory: bool = False
+    push_netbox: bool = False
+    netbox_url: str = ""
+    netbox_token: str = ""
+    netbox_insecure: bool = False
 
 
 # Alias for callers referencing either CrawlOptions or CrawlConfig
@@ -2142,6 +2146,10 @@ def _execute_crawl(cfg: CrawlOptions) -> list[dict]:
         export_netbox=cfg.export_netbox,
         export_containerlab=cfg.export_containerlab,
         export_inventory=cfg.export_inventory,
+        push_netbox=cfg.push_netbox,
+        netbox_url=cfg.netbox_url,
+        netbox_token=cfg.netbox_token,
+        netbox_insecure=cfg.netbox_insecure,
     )
 
 
@@ -2678,6 +2686,10 @@ def _write_optional_migration_deliverables(
     export_netbox: bool = False,
     export_containerlab: bool = False,
     export_inventory: bool = False,
+    push_netbox: bool = False,
+    netbox_url: str = "",
+    netbox_token: str = "",
+    netbox_insecure: bool = False,
 ) -> None:
     """Generate optional target-vendor CLI migration configs, cutover baseline diffs, and OSS peer exports."""
     target_map = parse_target_vendor_spec(target_vendor)
@@ -2709,18 +2721,27 @@ def _write_optional_migration_deliverables(
         report_generator.compare_baseline_state(devices_dict, baseline_path=compare_baseline, output_path=ver_path)
         print(f"[+] Generated post-cutover verification diff report: {ver_path}")
 
-    if export_netbox or export_containerlab or export_inventory:
+    if export_netbox or export_containerlab or export_inventory or push_netbox:
         from net_docu_crawler.peer_exporters import (
             export_automation_inventories,
             export_containerlab_topology,
             export_netbox_csv_bundle,
         )
 
-        if export_netbox:
+        if export_netbox or push_netbox:
             nb_files = export_netbox_csv_bundle(devices_dict, run_output_dir, trunk_audit=trunk_audit)
-            spindle_emit(
-                f"[+] Exported NetBox/Nautobot bulk CSVs ({len(nb_files)} files): {os.path.dirname(nb_files[0])}"
-            )
+            nb_dir = os.path.dirname(nb_files[0])
+            spindle_emit(f"[+] Exported NetBox/Nautobot bulk CSVs ({len(nb_files)} files): {nb_dir}")
+            if push_netbox:
+                from net_docu_crawler.netbox_sync import push_netbox_csv_bundle
+
+                nb_url = netbox_url or os.environ.get("NETBOX_URL", "")
+                nb_tok = netbox_token or os.environ.get("NETBOX_TOKEN", "")
+                stats = push_netbox_csv_bundle(nb_dir, nb_url, nb_tok, verify_tls=not netbox_insecure)
+                spindle_emit(
+                    f"[+] Pushed NetBox CSV bundle to {nb_url} (NetBox {stats['netbox_version']}, "
+                    f"created={stats['created']}, errors={len(stats['errors'])})"
+                )
         if export_containerlab:
             clab_path = export_containerlab_topology(devices_dict, run_output_dir, trunk_audit=trunk_audit)
             spindle_emit(f"[+] Exported Containerlab digital-twin topology: {clab_path}")
@@ -2936,6 +2957,10 @@ def render_deliverables_from_dataset(
     export_netbox: bool = False,
     export_containerlab: bool = False,
     export_inventory: bool = False,
+    push_netbox: bool = False,
+    netbox_url: str = "",
+    netbox_token: str = "",
+    netbox_insecure: bool = False,
 ) -> list[dict]:
     """
     Resolve topology links, optionally sanitize secrets (including raw session logs),
@@ -2996,6 +3021,10 @@ def render_deliverables_from_dataset(
             export_netbox=export_netbox,
             export_containerlab=export_containerlab,
             export_inventory=export_inventory,
+            push_netbox=push_netbox,
+            netbox_url=netbox_url,
+            netbox_token=netbox_token,
+            netbox_insecure=netbox_insecure,
         )
         if is_organized:
             _update_latest_run_pointer(run_output_dir)
@@ -3016,6 +3045,10 @@ def render_from_dataset_file(
     export_netbox: bool = False,
     export_containerlab: bool = False,
     export_inventory: bool = False,
+    push_netbox: bool = False,
+    netbox_url: str = "",
+    netbox_token: str = "",
+    netbox_insecure: bool = False,
 ) -> list[dict]:
     """
     Offline mode (`--from-dataset`): load an existing `net_docu_crawler_dataset.json`
@@ -3041,6 +3074,10 @@ def render_from_dataset_file(
         export_netbox=export_netbox,
         export_containerlab=export_containerlab,
         export_inventory=export_inventory,
+        push_netbox=push_netbox,
+        netbox_url=netbox_url,
+        netbox_token=netbox_token,
+        netbox_insecure=netbox_insecure,
     )
 
 
@@ -3237,6 +3274,10 @@ def reparse_logs_dir(
     export_netbox: bool = False,
     export_containerlab: bool = False,
     export_inventory: bool = False,
+    push_netbox: bool = False,
+    netbox_url: str = "",
+    netbox_token: str = "",
+    netbox_insecure: bool = False,
 ) -> list[dict]:
     """
     Offline mode (`--reparse-logs`): replay `logs/*_raw_session.log` in `run_dir`
@@ -3297,6 +3338,10 @@ def reparse_logs_dir(
         export_netbox=export_netbox,
         export_containerlab=export_containerlab,
         export_inventory=export_inventory,
+        push_netbox=push_netbox,
+        netbox_url=netbox_url,
+        netbox_token=netbox_token,
+        netbox_insecure=netbox_insecure,
     )
 
 
@@ -3559,6 +3604,26 @@ def _add_mode_cli_args(parser: argparse.ArgumentParser) -> None:
         help="Enable all open-source peer exporters (--export-netbox, --export-containerlab, --export-inventory)",
     )
     parser.add_argument(
+        "--push-netbox",
+        action="store_true",
+        help="Export and idempotently push 06_exports/netbox/ CSVs to a live NetBox 4.x API (uses --netbox-url/NETBOX_URL and --netbox-token/NETBOX_TOKEN)",
+    )
+    parser.add_argument(
+        "--netbox-url",
+        default="",
+        help="Target NetBox base URL for --push-netbox (defaults to NETBOX_URL env var)",
+    )
+    parser.add_argument(
+        "--netbox-token",
+        default="",
+        help="NetBox REST API token for --push-netbox (prefer NETBOX_TOKEN env var to keep secrets out of shell history)",
+    )
+    parser.add_argument(
+        "--netbox-insecure",
+        action="store_true",
+        help="Skip TLS certificate verification for --push-netbox (lab/self-signed certs only)",
+    )
+    parser.add_argument(
         "--no-mascot",
         action="store_true",
         help="Disable Spindle the Spider banners and interactive terminal crawling/knitting animations",
@@ -3619,6 +3684,10 @@ def main():
                 export_netbox=exp_netbox,
                 export_containerlab=exp_clab,
                 export_inventory=exp_inv,
+                push_netbox=args.push_netbox,
+                netbox_url=args.netbox_url,
+                netbox_token=args.netbox_token,
+                netbox_insecure=args.netbox_insecure,
             )
             elapsed = format_duration(time.time() - t_start)
             print(f"\n[+] Offline log re-parse completed in {elapsed}")
@@ -3636,6 +3705,10 @@ def main():
                 export_netbox=exp_netbox,
                 export_containerlab=exp_clab,
                 export_inventory=exp_inv,
+                push_netbox=args.push_netbox,
+                netbox_url=args.netbox_url,
+                netbox_token=args.netbox_token,
+                netbox_insecure=args.netbox_insecure,
             )
             elapsed = format_duration(time.time() - t_start)
             print(f"\n[+] Offline deliverable regeneration completed in {elapsed}")
@@ -3680,6 +3753,10 @@ def main():
             export_netbox=exp_netbox,
             export_containerlab=exp_clab,
             export_inventory=exp_inv,
+            push_netbox=args.push_netbox,
+            netbox_url=args.netbox_url,
+            netbox_token=args.netbox_token,
+            netbox_insecure=args.netbox_insecure,
         )
         result_devices = crawl_network(config=options)
     except ValueError:
