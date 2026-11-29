@@ -1601,6 +1601,9 @@ class CrawlOptions:
     gnmi: bool = False
     gnmi_port: int = 57400
     gnmi_insecure: bool = False
+    export_netbox: bool = False
+    export_containerlab: bool = False
+    export_inventory: bool = False
 
 
 # Alias for callers referencing either CrawlOptions or CrawlConfig
@@ -2136,6 +2139,9 @@ def _execute_crawl(cfg: CrawlOptions) -> list[dict]:
         save_baseline=cfg.save_baseline,
         compare_baseline=cfg.compare_baseline,
         logs_dir=logs_dir,
+        export_netbox=cfg.export_netbox,
+        export_containerlab=cfg.export_containerlab,
+        export_inventory=cfg.export_inventory,
     )
 
 
@@ -2668,8 +2674,12 @@ def _write_optional_migration_deliverables(
     target_vendor: str,
     save_baseline: str,
     compare_baseline: str,
+    trunk_audit: dict | None = None,
+    export_netbox: bool = False,
+    export_containerlab: bool = False,
+    export_inventory: bool = False,
 ) -> None:
-    """Generate optional target-vendor CLI migration configs and pre/post-cutover baseline diffs."""
+    """Generate optional target-vendor CLI migration configs, cutover baseline diffs, and OSS peer exports."""
     target_map = parse_target_vendor_spec(target_vendor)
     if target_map:
         for persona_key, tv in target_map.items():
@@ -2698,6 +2708,27 @@ def _write_optional_migration_deliverables(
         ver_path = os.path.join(run_output_dir, "migration_verification_report.md")
         report_generator.compare_baseline_state(devices_dict, baseline_path=compare_baseline, output_path=ver_path)
         print(f"[+] Generated post-cutover verification diff report: {ver_path}")
+
+    if export_netbox or export_containerlab or export_inventory:
+        from net_docu_crawler.peer_exporters import (
+            export_automation_inventories,
+            export_containerlab_topology,
+            export_netbox_csv_bundle,
+        )
+
+        if export_netbox:
+            nb_files = export_netbox_csv_bundle(devices_dict, run_output_dir, trunk_audit=trunk_audit)
+            spindle_emit(
+                f"[+] Exported NetBox/Nautobot bulk CSVs ({len(nb_files)} files): {os.path.dirname(nb_files[0])}"
+            )
+        if export_containerlab:
+            clab_path = export_containerlab_topology(devices_dict, run_output_dir, trunk_audit=trunk_audit)
+            spindle_emit(f"[+] Exported Containerlab digital-twin topology: {clab_path}")
+        if export_inventory:
+            inv_files = export_automation_inventories(devices_dict, run_output_dir)
+            spindle_emit(
+                f"[+] Exported Oxidized/Ansible/Nornir inventories ({len(inv_files)} files): {os.path.dirname(inv_files[0])}"
+            )
 
 
 def _export_dataset_and_failed_hosts(
@@ -2902,6 +2933,9 @@ def render_deliverables_from_dataset(
     save_baseline: str = "",
     compare_baseline: str = "",
     logs_dir: str = "",
+    export_netbox: bool = False,
+    export_containerlab: bool = False,
+    export_inventory: bool = False,
 ) -> list[dict]:
     """
     Resolve topology links, optionally sanitize secrets (including raw session logs),
@@ -2953,7 +2987,15 @@ def render_deliverables_from_dataset(
             rep_dir,
         )
         _write_optional_migration_deliverables(
-            devices_dict, run_output_dir, target_vendor, save_baseline, compare_baseline
+            devices_dict,
+            run_output_dir,
+            target_vendor,
+            save_baseline,
+            compare_baseline,
+            trunk_audit=trunk_audit,
+            export_netbox=export_netbox,
+            export_containerlab=export_containerlab,
+            export_inventory=export_inventory,
         )
         if is_organized:
             _update_latest_run_pointer(run_output_dir)
@@ -2971,6 +3013,9 @@ def render_from_dataset_file(
     target_vendor: str = "",
     save_baseline: str = "",
     compare_baseline: str = "",
+    export_netbox: bool = False,
+    export_containerlab: bool = False,
+    export_inventory: bool = False,
 ) -> list[dict]:
     """
     Offline mode (`--from-dataset`): load an existing `net_docu_crawler_dataset.json`
@@ -2993,6 +3038,9 @@ def render_from_dataset_file(
         target_vendor=target_vendor,
         save_baseline=save_baseline,
         compare_baseline=compare_baseline,
+        export_netbox=export_netbox,
+        export_containerlab=export_containerlab,
+        export_inventory=export_inventory,
     )
 
 
@@ -3186,6 +3234,9 @@ def reparse_logs_dir(
     target_vendor: str = "",
     save_baseline: str = "",
     compare_baseline: str = "",
+    export_netbox: bool = False,
+    export_containerlab: bool = False,
+    export_inventory: bool = False,
 ) -> list[dict]:
     """
     Offline mode (`--reparse-logs`): replay `logs/*_raw_session.log` in `run_dir`
@@ -3243,6 +3294,9 @@ def reparse_logs_dir(
         save_baseline=save_baseline,
         compare_baseline=compare_baseline,
         logs_dir=logs_dir,
+        export_netbox=export_netbox,
+        export_containerlab=export_containerlab,
+        export_inventory=export_inventory,
     )
 
 
@@ -3485,6 +3539,26 @@ def _add_mode_cli_args(parser: argparse.ArgumentParser) -> None:
         help="Auto-install missing required Python dependencies on pre-flight startup (when invoked via net_crawler.py)",
     )
     parser.add_argument(
+        "--export-netbox",
+        action="store_true",
+        help="Export NetBox/Nautobot bulk-import CSV bundle into 06_exports/netbox/",
+    )
+    parser.add_argument(
+        "--export-containerlab",
+        action="store_true",
+        help="Export Containerlab digital-twin topology (topology.clab.yml) into 06_exports/containerlab/",
+    )
+    parser.add_argument(
+        "--export-inventory",
+        action="store_true",
+        help="Export Oxidized router.db, Ansible INI, and Nornir hosts.yaml into 06_exports/inventory/",
+    )
+    parser.add_argument(
+        "--export-all-peers",
+        action="store_true",
+        help="Enable all open-source peer exporters (--export-netbox, --export-containerlab, --export-inventory)",
+    )
+    parser.add_argument(
         "--no-mascot",
         action="store_true",
         help="Disable Spindle the Spider banners and interactive terminal crawling/knitting animations",
@@ -3527,6 +3601,10 @@ def main():
 
     print_startup_banner()
 
+    exp_netbox = bool(args.export_netbox or args.export_all_peers)
+    exp_clab = bool(args.export_containerlab or args.export_all_peers)
+    exp_inv = bool(args.export_inventory or args.export_all_peers)
+
     t_start = time.time()
     result_devices: list[dict] | None = None
     try:
@@ -3538,6 +3616,9 @@ def main():
                 target_vendor=args.target_vendor,
                 save_baseline=args.save_baseline,
                 compare_baseline=args.compare_baseline,
+                export_netbox=exp_netbox,
+                export_containerlab=exp_clab,
+                export_inventory=exp_inv,
             )
             elapsed = format_duration(time.time() - t_start)
             print(f"\n[+] Offline log re-parse completed in {elapsed}")
@@ -3552,6 +3633,9 @@ def main():
                 target_vendor=args.target_vendor,
                 save_baseline=args.save_baseline,
                 compare_baseline=args.compare_baseline,
+                export_netbox=exp_netbox,
+                export_containerlab=exp_clab,
+                export_inventory=exp_inv,
             )
             elapsed = format_duration(time.time() - t_start)
             print(f"\n[+] Offline deliverable regeneration completed in {elapsed}")
@@ -3593,6 +3677,9 @@ def main():
             gnmi=args.gnmi,
             gnmi_port=args.gnmi_port,
             gnmi_insecure=args.gnmi_insecure,
+            export_netbox=exp_netbox,
+            export_containerlab=exp_clab,
+            export_inventory=exp_inv,
         )
         result_devices = crawl_network(config=options)
     except ValueError:

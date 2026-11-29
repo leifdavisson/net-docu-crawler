@@ -109,7 +109,7 @@ def test_generate_visio_vsdx_valid_opc_and_glued_connectors(tmp_path):
     p1_texts = [el.text or "" for el in p1.findall(".//v:Text", _NS)]
     assert any("CORE-SW-01" in t and "STP ROOT" in t for t in p1_texts)
     assert any("ACCESS-SW-01" in t for t in p1_texts)
-    assert any("TRUNK HIGH" in t for t in p1_texts)
+    assert any("TRUNK HIGH" in t and "xe-0/0/1" in t and "xe-0/2/0" in t for t in p1_texts)
 
     # Verify native Visio Shape Data (Property rows)
     prop_vals = [c.attrib.get("V") for c in p1.findall(".//v:Section[@N='Property']/v:Row/v:Cell[@N='Value']", _NS)]
