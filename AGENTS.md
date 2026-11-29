@@ -77,9 +77,19 @@ Execute these steps in order:
 
 ---
 
-## 5. Disclosed Reference
+## 5. Public Repo OPSEC, Practical Health Checks & CLI UX
+
+- **Zero Client/Personal Leakage**: Never put real client/personal domains, Wi-Fi SSIDs, workstation/building hostnames, or real public IPs in tracked code, docs, or tests. Use RFC 2606 domains (`*.example.com`, `*.example.org`) and RFC 5737 documentation IP blocks (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`) exclusively.
+- **Gitleaks & CI Parity**: In password/sanitizer unit tests, use low-entropy dummy tokens (Shannon entropy `< 3.5`, e.g., `testwpakey111111`) so Gitleaks' `generic-api-key` rule passes cleanly without suppressions. Before every commit, run `ruff check .`, `ruff format --check .`, and `pytest` — and keep syntax Python 3.10-compatible (e.g., no backslashes inside f-string expressions).
+- **Practical Health-Check Philosophy ([`health_check.py`](net_docu_crawler/health_check.py))**: Reserve `CRITICAL`/`HIGH`/`MEDIUM` findings for real packet-breaking or cutover-blocking defects (`RT-006` circular loops, `RT-007` unreachable static next-hops/down egress, `RT-008` missing upstream return routes, `RT-009` stuck OSPF/EIGRP/IS-IS adjacencies, `RT-010` duplicate host IPs or mask mismatches). Never flag unnamed routed VLANs; classify intentionally isolated Fibre Channel/FCoE/VSAN/iSCSI/SAN/vMotion/HA/OOB segments as `INFO` advisories (`RT-004`/`RT-005`).
+- **Spindle the Spider CLI UX ([`mascot.py`](net_docu_crawler/mascot.py))**: Interactive banners and phase-aware animations (`scan`, `crawl`, `hop`, `enrich`, `stitch`, knitting `report`, `reparse`) must remain strictly no-op in non-TTY pipes, `CI=true`, `NET_DOCU_NO_MASCOT=1`, or `--no-mascot`. Route status prints inside spinning blocks through `spindle_emit()` and preserve the `logging.StreamHandler.emit` line-clear hook so driver warnings stack cleanly above the live animation line.
+
+---
+
+## 6. Disclosed Reference
 
 - **Per-vendor command matrices & transport notes**: [`docs/drivers/overview.md`](docs/drivers/overview.md) (`cisco.md`, `juniper.md`, `aruba.md`, `paloalto.md`, `fortinet.md`, `opnsense.md`, `openwrt.md`).
 - **Junior operator VTY & AAA troubleshooting playbook**: [`docs/junior_operator_playbook.md`](docs/junior_operator_playbook.md).
 - **Live deliverable parity assertions**: [`tests/test_deliverable_consistency.py`](tests/test_deliverable_consistency.py).
 - **Virtual testbed architecture & blueprint**: [`docs/proxmox_lab_and_driver_roadmap.md`](docs/proxmox_lab_and_driver_roadmap.md).
+- **GitHub Pages showcase (Spindle the Spider)**: [`docs/index.html`](docs/index.html).
