@@ -608,9 +608,16 @@ def _build_l2_page_xml(graph_model: dict[str, Any]) -> tuple[bytes, float, float
 
         sev = str(e.get("trunk_severity") or "").upper()
         speed_lbl = str(e.get("speed_label") or e.get("speed") or "").strip()
-        src_p = str(e.get("source_port") or "").strip()
-        dst_p = str(e.get("target_port") or "").strip()
-        port_lbl = f"{src_p} <-> {dst_p}" if (src_p and dst_p) else (src_p or dst_p or "")
+        pp_objs = e.get("port_pair_objs") or []
+        if pp_objs and isinstance(pp_objs[0], dict):
+            src_p = str(pp_objs[0].get("src_port") or "").strip()
+            dst_p = str(pp_objs[0].get("dst_port") or "").strip()
+            extra = f" (+{len(pp_objs) - 1})" if len(pp_objs) > 1 else ""
+        else:
+            src_p = str(e.get("source_port") or "").strip()
+            dst_p = str(e.get("target_port") or "").strip()
+            extra = ""
+        port_lbl = f"{src_p} <-> {dst_p}{extra}" if (src_p and dst_p) else (src_p or dst_p or "")
         lbl_parts = [p for p in (port_lbl, speed_lbl) if p]
         if sev in ("CRITICAL", "HIGH", "MEDIUM"):
             lbl_parts.append(f"TRUNK {sev}")

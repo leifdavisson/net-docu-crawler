@@ -123,6 +123,9 @@ python3 net_crawler.py --targets 192.168.1.0/24 --compare-baseline baseline.json
 
 # Opt-in read-only SNMPv2c enrichment for headless/unauthenticated devices
 python3 net_crawler.py --snmp --snmp-community public --organize
+
+# Export NetBox/Nautobot bulk CSVs, Containerlab .clab.yml digital twin, and Oxidized/Ansible/Nornir inventories
+python3 net_crawler.py --from-dataset deliverables/<run_dir>/net_docu_crawler_dataset.json --export-all-peers
 ```
 
 ---
@@ -141,7 +144,7 @@ When executed (organized into `deliverables/<Target>_<Timestamp>_<site>/` by def
 8. **`trunk_vlan_audit.md`**, **`03_correlated/trunk_audit.json`**, & **`03_correlated/trunk_mismatches.csv`**: Dedicated cross-vendor Trunk VLAN Mismatch Detection report (`05_reports/trunk_vlan_audit.md` and top-level `trunk_vlan_audit.md`), structured edge audit JSON, and per-discrepancy remediation CSV (`TRK-001`–`TRK-007`, LAG aggregation, QinQ boundaries, and uncrawled/asymmetric neighbor flags).
 9. **`cisco_to_target_translation.md`** *(and `target_migration_<vendor>.md` with `--target-vendor`)*: Cross-vendor configuration translation and staged target CLI.
 10. **`net_docu_crawler_dataset.json`**, **`validate_cutover.sh`**, & **`failed_hosts.json`**: Canonical normalized JSON dataset (for `--from-dataset`), read-only post-cutover smoke test script, and unauthenticated/unsupported host log (for `--retry-failed`).
-11. **Layered Subdirectories (`00_manifest/`, `01_raw/`, `02_normalized/`, `03_correlated/`, `04_migration/`, `05_reports/`) & `logs/`**: Machine-readable CSVs, `00_manifest/data_quality_report.md`, `00_manifest/collection_manifest.json`, `00_manifest/failures.csv`, `03_correlated/trunk_audit.json`, `03_correlated/trunk_mismatches.csv`, `05_reports/trunk_vlan_audit.md`, and complete operational/raw session logs.
+11. **Layered Subdirectories (`00_manifest/`, `01_raw/`, `02_normalized/`, `03_correlated/`, `04_migration/`, `05_reports/`, optional `06_exports/`) & `logs/`**: Machine-readable CSVs, `00_manifest/data_quality_report.md`, `00_manifest/collection_manifest.json`, `00_manifest/failures.csv`, `03_correlated/trunk_audit.json`, `03_correlated/trunk_mismatches.csv`, `05_reports/trunk_vlan_audit.md`, `05_reports/topology_diagrams.vsdx`, optional `06_exports/` peer bundles (`--export-netbox`, `--export-containerlab`, `--export-inventory`, `--export-all-peers`), and complete operational/raw session logs.
 
 ---
 

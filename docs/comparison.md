@@ -186,10 +186,11 @@ Transparency matters. Net-Docu-Crawler is **not** trying to replace every tool i
 
 Net-Docu-Crawler's structured JSON (`net_docu_crawler_dataset.json`), CSVs, and raw session logs make it an ideal **Day-0 discovery front-end** for permanent platforms:
 
-1. **Net-Docu-Crawler + [NetBox](https://netboxlabs.com/) / [Nautobot](https://nautobot.com/)**: Use Net-Docu-Crawler on Day 0 to capture actual live hardware serials, interfaces, VLANs, prefixes, and cabling matrices (`asset_inventory.csv`, `migration_cabling_matrix.csv`) to bootstrap your Source of Truth without weeks of manual rack-walking.
-2. **Net-Docu-Crawler + [LibreNMS](https://www.librenms.org/)**: Use Net-Docu-Crawler for pre-onboarding audits, trunk VLAN validation, and migration cutover baselines; hand off steady-state 24/7 polling and graphing to LibreNMS.
-3. **Net-Docu-Crawler + [Batfish](https://batfish.org/)**: Capture live multi-vendor configs safely with Net-Docu-Crawler, then feed staged target configs into Batfish for mathematical ACL/routing "what-if" validation prior to cutover.
-4. **Net-Docu-Crawler + [Oxidized](https://github.com/ytti/oxidized)**: Pair Oxidized's continuous Git config archiving with Net-Docu-Crawler's periodic L1–L7 topology stitching, health checks, and baseline diffs (`--compare-baseline`).
+1. **Net-Docu-Crawler + [NetBox](https://netboxlabs.com/) / [Nautobot](https://nautobot.com/)**: Run `--export-netbox` to emit ready-to-import bulk CSVs (`06_exports/netbox/`: `devices.csv`, `interfaces.csv`, `ip_addresses.csv`, `prefixes.csv`, `vlans.csv`, `cables.csv`) to bootstrap your Source of Truth in minutes instead of weeks of manual rack-walking.
+2. **Net-Docu-Crawler + [Containerlab](https://containerlab.dev)**: Run `--export-containerlab` to generate a runnable `06_exports/containerlab/topology.clab.yml` digital twin from your live crawl for pre-cutover testing.
+3. **Net-Docu-Crawler + [Oxidized](https://github.com/ytti/oxidized) / [Ansible](https://www.ansible.com/) / [Nornir](https://nornir.readthedocs.io/)**: Run `--export-inventory` (or `--export-all-peers`) to emit `oxidized_router.db`, `ansible_inventory.ini`, and `nornir_hosts.yaml` directly from discovered inventory.
+4. **Net-Docu-Crawler + [LibreNMS](https://www.librenms.org/)**: Use Net-Docu-Crawler for pre-onboarding audits, trunk VLAN validation, and migration cutover baselines; hand off steady-state 24/7 polling and graphing to LibreNMS.
+5. **Net-Docu-Crawler + [Batfish](https://batfish.org/)**: Capture live multi-vendor configs safely with Net-Docu-Crawler, then feed staged target configs into Batfish for mathematical ACL/routing "what-if" validation prior to cutover.
 
 ---
 
