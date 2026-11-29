@@ -142,6 +142,10 @@ def test_export_containerlab_topology(tmp_path):
     assert 'endpoints: ["core-sw-01:eth1", "dist-eos-01:eth1"]' in text or (
         'endpoints: ["dist-eos-01:eth1", "core-sw-01:eth1"]' in text
     )
+    smoke_text = (tmp_path / "06_exports" / "containerlab" / "topology.smoke.clab.yml").read_text(encoding="utf-8")
+    assert "name: hq-lab-smoke" in smoke_text
+    assert "image: alpine:latest" in smoke_text
+    assert "vrnetlab/" not in smoke_text
 
 
 def test_export_automation_inventories(tmp_path):
