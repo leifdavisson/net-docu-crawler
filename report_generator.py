@@ -3825,6 +3825,7 @@ def _render_blueprint_executive_summary_section(
         "| [L2_network_diagrams.md](./L2_network_diagrams.md) | Physical L2 Mermaid graph, wireless AP overlay & per-device LLDP/CDP audit | Managers & Engineers |",
         "| [L3_network_diagrams.md](./L3_network_diagrams.md) | Layer 3 routed topology, subnets & CIDR conflict audit | Managers & Engineers |",
         "| [topology_interactive.html](./topology_interactive.html) | Interactive offline HTML topology viewer (collapsible tree, search, site filter & port inspector) | Managers & Engineers |",
+        "| [topology_diagrams.vsdx](./topology_diagrams.vsdx) | Native Microsoft Visio (.vsdx) multi-page L2 & L3 topology workbook (editable shapes, glued connectors & Shape Data) | Managers & Engineers |",
         "| [manual_followup_report.md](./manual_followup_report.md) | Consolidated manual follow-up checklist (unauth, command mismatches, unmanaged switches, PoE, non-AP trunks) | Field & Network Engineers |",
         "| [cutover_runbook.md](./cutover_runbook.md) | Standalone maintenance-window execution sequence, T-minus checklist & rollback plan | Cutover Lead |",
         "| [trunk_vlan_audit.md](./trunk_vlan_audit.md) | 802.1Q trunk symmetry & native VLAN mismatch audit | Switching Engineer |",
@@ -7201,4 +7202,19 @@ def generate_interactive_topology_html(
     renderer = get_topology_renderer("interactive_html")
     written = renderer.render(model, output_path)
     print(f"[+] Interactive topology viewer written to: {written}")
+    return written
+
+
+def generate_visio_vsdx(
+    devices: dict,
+    output_path: str = "topology_diagrams.vsdx",
+    trunk_audit: dict | None = None,
+) -> str:
+    """Generate a native multi-page Microsoft Visio (``.vsdx``) topology workbook."""
+    from net_docu_crawler.topology_renderer import build_topology_graph_model, get_topology_renderer
+
+    model = build_topology_graph_model(devices, trunk_audit=trunk_audit)
+    renderer = get_topology_renderer("visio_vsdx")
+    written = renderer.render(model, output_path)
+    print(f"[+] Native Microsoft Visio (.vsdx) topology written to: {written}")
     return written

@@ -337,6 +337,68 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       font-size: 0.93rem;
     }
 
+    /* Comparison Table */
+    .compare-wrap {
+      background: var(--bg-card);
+      border: 1px solid rgba(78, 242, 255, 0.30);
+      border-radius: var(--radius);
+      padding: 22px;
+      margin-bottom: 52px;
+      overflow-x: auto;
+      backdrop-filter: blur(8px);
+    }
+    table.compare-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+      min-width: 720px;
+    }
+    table.compare-table th,
+    table.compare-table td {
+      text-align: left;
+      padding: 12px 14px;
+      border-bottom: 1px solid rgba(216, 180, 254, 0.14);
+      vertical-align: top;
+    }
+    table.compare-table th {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--cyan);
+      border-bottom: 1px solid rgba(78, 242, 255, 0.32);
+    }
+    table.compare-table tr.row-highlight {
+      background: rgba(255, 110, 199, 0.12);
+    }
+    table.compare-table tr.row-highlight td:first-child {
+      color: #ffffff;
+      font-weight: 800;
+    }
+    table.compare-table td {
+      color: var(--muted);
+    }
+    .tag-win {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(110, 231, 183, 0.16);
+      color: var(--mint);
+      border: 1px solid rgba(110, 231, 183, 0.35);
+    }
+    .compare-foot {
+      margin: 14px 0 0;
+      font-size: 0.88rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
     /* Quick Start */
     .quickstart {
       background: var(--bg-card);
@@ -384,6 +446,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       <div class="nav-links">
         <a href="#spindle">Meet Spindle</a>
         <a href="#features">Features</a>
+        <a href="#compare">Compare</a>
         <a href="#quickstart">Quick Start</a>
         <a href="drivers/overview.md">13 Drivers</a>
         <a href="junior_operator_playbook.md">Operator Playbook</a>
@@ -472,9 +535,106 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
         <article class="card">
           <span class="card-badge">Knitted Deliverables</span>
-          <h3>Diagrams, CSVs &amp; Runbooks</h3>
-          <p>Generates L2/L3 Mermaid diagrams, an interactive HTML topology viewer, cabling matrices, BOM sizing CSVs, health reports, and cutover runbooks.</p>
+          <h3>Diagrams, Visio &amp; Runbooks</h3>
+          <p>Generates L2/L3 Mermaid diagrams, an interactive HTML explorer, native Microsoft Visio (<code>.vsdx</code>) workbooks, cabling matrices, BOM CSVs, and cutover runbooks.</p>
         </article>
+      </div>
+    </section>
+
+    <section id="compare">
+      <h2 class="section-title"><span class="t-pink">✦</span> How Net-Docu-Crawler Compares</h2>
+      <p class="section-sub">
+        Purpose-built for zero-infrastructure field audits, trunk/routing health checks, and migration deliverables — pairing cleanly with permanent NMS and Source-of-Truth platforms.
+      </p>
+
+      <div class="compare-wrap">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>Tool / Category</th>
+              <th>License &amp; Cost</th>
+              <th>Infra Footprint</th>
+              <th>SNMP Required?</th>
+              <th>Primary Strength</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="row-highlight">
+              <td>✦ Net-Docu-Crawler</td>
+              <td><span class="tag-win">AGPLv3 · $0</span></td>
+              <td><span class="tag-win">Local CLI Only</span></td>
+              <td><span class="tag-win">No (SSH-first)</span></td>
+              <td>Air-gapped read-only discovery, Mermaid/HTML/<strong>Visio (<code>.vsdx</code>)</strong> topologies, trunk audits (<code>TRK-001</code>–<code>007</code>), BOM &amp; cutover runbooks</td>
+            </tr>
+            <tr>
+              <td><a href="https://www.auvik.com">Auvik</a> · <a href="https://www.domotz.com">Domotz</a></td>
+              <td>Commercial SaaS (per device)</td>
+              <td>Collector VM + Cloud</td>
+              <td>Yes (primary)</td>
+              <td>24/7 MSP RMM, multi-site alerting, syslog &amp; IT-doc sync</td>
+            </tr>
+            <tr>
+              <td><a href="https://www.solarwinds.com/network-topology-mapper">SolarWinds NTM</a> · <a href="https://www.lucidchart.com">Lucidchart</a></td>
+              <td>Commercial / SaaS</td>
+              <td>Windows desktop / Cloud</td>
+              <td>SNMP / Manual</td>
+              <td>Standalone Visio diagramming &amp; collaborative architecture maps</td>
+            </tr>
+            <tr>
+              <td><a href="https://ipfabric.io">IP Fabric</a> · <a href="https://www.netbrain.com">NetBrain</a> · <a href="https://www.forwardnetworks.com">Forward</a></td>
+              <td>Enterprise Subscription</td>
+              <td>Dedicated VM / cluster</td>
+              <td>CLI / API / SNMP</td>
+              <td>Continuous enterprise digital twins, runbooks &amp; mathematical "what-if" path verification</td>
+            </tr>
+            <tr>
+              <td><a href="https://netdisco.org/">Netdisco</a> · <a href="https://www.librenms.org/">LibreNMS</a> · <a href="https://github.com/netxms/netxms">NetXMS</a></td>
+              <td>BSD-3 / GPL ($0)</td>
+              <td>Linux server + SQL DB</td>
+              <td>Yes (primary)</td>
+              <td>Persistent L2 switchport/MAC history &amp; 24/7 SNMP graphing/alerting</td>
+            </tr>
+            <tr>
+              <td><a href="https://www.lansweeper.com/">Lansweeper</a> · <a href="https://www.manageengine.com/network-monitoring">OpManager</a> · <a href="https://www.paessler.com/prtg">PRTG</a> · <a href="https://www.total-network-inventory.com">TNI</a></td>
+              <td>Commercial (free tiers)</td>
+              <td>Windows/Linux server</td>
+              <td>Yes (primary)</td>
+              <td>ITAM asset inventory, on-prem monitoring &amp; SNMP switch-port mapping</td>
+            </tr>
+            <tr>
+              <td><a href="https://github.com/MJL85/natlas">natlas</a> · <a href="https://github.com/scanopy/scanopy">Scanopy</a> · <a href="https://github.com/orionparker33/atlas-portmap">atlas-portmap</a> · <a href="https://github.com/gais3ric/switchmap">SwitchMap</a></td>
+              <td>OSS ($0)</td>
+              <td>CLI / Go binary / Docker</td>
+              <td>Mostly SNMP/LLDP</td>
+              <td>Lightweight GitHub switch-port mappers, rack faceplates &amp; workload maps</td>
+            </tr>
+            <tr>
+              <td><a href="https://nmap.org/">Nmap</a> · <a href="https://github.com/robertdavidgraham/masscan">Masscan</a> · <a href="https://github.com/packetThrower/PortFinder">PortFinder</a></td>
+              <td>OSS ($0)</td>
+              <td>Local CLI</td>
+              <td>No</td>
+              <td>Fast IP/port sweeps &amp; zero-credential local NIC LLDP/CDP port tracing</td>
+            </tr>
+            <tr>
+              <td><a href="https://netboxlabs.com/">NetBox</a> · <a href="https://nautobot.com/">Nautobot</a></td>
+              <td>Apache-2.0 ($0)</td>
+              <td>Server + Postgres + Redis</td>
+              <td>N/A (SoT)</td>
+              <td>Authoritative DCIM/IPAM Source of Truth &amp; automation platform</td>
+            </tr>
+            <tr>
+              <td><a href="https://github.com/ytti/oxidized">Oxidized</a> · <a href="https://batfish.org/">Batfish</a></td>
+              <td>Apache-2.0 ($0)</td>
+              <td>Daemon / Docker</td>
+              <td>No</td>
+              <td>Automated Git config archiving &amp; offline mathematical config verification</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="compare-foot">
+          <span>Full 30+ tool feature matrix, GitHub switch-discovery comparison, TCO breakdown &amp; pairing guide:</span>
+          <a href="comparison.md">Read docs/comparison.md →</a>
+        </div>
       </div>
     </section>
 

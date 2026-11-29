@@ -135,7 +135,7 @@ When executed (organized into `deliverables/<Target>_<Timestamp>_<site>/` by def
 2. **`asset_inventory.csv`**: Normalized infrastructure inventory (`Hostname`, `IP Address`, `MAC Address`, `Device Type`, `Model`, `Firmware`, `Serial Number`, `Role`, `Management Method`) for successfully authenticated network infrastructure. Unauthenticated, unsupported, and ARP-discovered hosts are tracked separately in `00_manifest/failures.csv` and `failed_hosts.json`.
 3. **`bom_hardware_sizing.csv`**: Hardware sizing & Bill-of-Materials rollup (port counts, PoE wattage budgets/draw, SFP/SFP+/QSFP optics totals; defaults target SKU sizing to Juniper unless `--target-vendor` is set).
 4. **`migration_cabling_matrix.csv`** & **`port_mac_endpoint_mapping.csv`**: Physical port-by-port patching matrix with link speeds, duplex, and LLDP/CDP neighbor mapping, plus switchport-to-MAC/OUI endpoint mapping.
-5. **`L2_network_diagrams.md`** & **`topology_interactive.html`**: Interactive Mermaid physical switching diagram, self-contained HTML topology explorer, and Wireless Access Point overlay table.
+5. **`L2_network_diagrams.md`**, **`topology_interactive.html`**, & **`topology_diagrams.vsdx`**: Interactive Mermaid physical switching diagram, self-contained HTML topology explorer, native multi-page **Microsoft Visio (`.vsdx`)** workbook (L2 Physical + L3 Logical tabs with glued connectors & Shape Data), and Wireless Access Point overlay table.
 6. **`L3_network_diagrams.md`**: Authoritative VLAN, CIDR subnet ([netaddr](https://netaddr.readthedocs.io/)), and SVI routing topology diagram.
 7. **`net_docu_crawler_live_report.md`**, **`health_check_report.md`**, & **`manual_followup_report.md`**: Layered L1–L7 network health analysis (interface utilization, STP root/blocking audit, L3 routing checks `RT-001`–`RT-010` including circular loops, stale static next-hops, missing return routes, stuck OSPF/EIGRP/IS-IS adjacencies, L3 mask/IP conflicts, and `INFO`-classified Fibre Channel/FCoE/iSCSI/HA/OOB isolated fabrics, DNS/NTP/AAA posture, per-port L2 intent, trunk VLAN mismatch summary, routing peers/FHRP, DHCP, and PoE/optics sizing) plus actionable manual follow-up checklist.
 8. **`trunk_vlan_audit.md`**, **`03_correlated/trunk_audit.json`**, & **`03_correlated/trunk_mismatches.csv`**: Dedicated cross-vendor Trunk VLAN Mismatch Detection report (`05_reports/trunk_vlan_audit.md` and top-level `trunk_vlan_audit.md`), structured edge audit JSON, and per-discrepancy remediation CSV (`TRK-001`–`TRK-007`, LAG aggregation, QinQ boundaries, and uncrawled/asymmetric neighbor flags).
@@ -145,9 +145,31 @@ When executed (organized into `deliverables/<Target>_<Timestamp>_<site>/` by def
 
 ---
 
+## How Net-Docu-Crawler Compares
+
+Net-Docu-Crawler focuses on **ephemeral, zero-infrastructure field discovery, trunk/routing health audits, and migration-ready deliverables** — complementing rather than competing with 24/7 NMS platforms and Sources of Truth:
+
+| Tool / Category | License / Pricing | Infra Required | SNMP Required? | Primary Sweet Spot |
+| :--- | :--- | :--- | :--- | :--- |
+| **Net-Docu-Crawler** | **AGPLv3 ($0)** | **None (local CLI)** | **No (SSH-first)** | Air-gapped brownfield audits, Mermaid/HTML/**Visio (`.vsdx`)** topologies, trunk VLAN audits (`TRK-001`–`TRK-007`), BOM & cutover runbooks |
+| [Auvik](https://www.auvik.com) / [Domotz](https://www.domotz.com) | Commercial SaaS | Local collector + Cloud | Yes (primary) | 24/7 MSP RMM, multi-site monitoring, alerting & IT-doc sync |
+| [SolarWinds NTM](https://www.solarwinds.com/network-topology-mapper) / [Lucidchart](https://www.lucidchart.com) | Commercial / SaaS | Windows desktop / Cloud | SNMP / Manual | Desktop topology mapping, Visio export & collaborative diagramming |
+| [IP Fabric](https://ipfabric.io) / [NetBrain](https://www.netbrain.com) / [Forward Networks](https://www.forwardnetworks.com) | Enterprise Commercial | Dedicated VM / cluster | CLI / API / SNMP | Continuous enterprise digital twins, compliance & packet-level "what-if" verification |
+| [Netdisco](https://netdisco.org/) / [LibreNMS](https://www.librenms.org/) / [NetXMS](https://github.com/netxms/netxms) | BSD-3 / GPL ($0) | Server + SQL DB | Yes (primary) | Persistent L2 MAC/port search & 24/7 SNMP graphing/alerting |
+| [Lansweeper](https://www.lansweeper.com/) / [OpManager](https://www.manageengine.com/network-monitoring) / [OpUtils](https://www.manageengine.com/products/oputils/) / [PRTG](https://www.paessler.com/prtg) / [TNI](https://www.total-network-inventory.com) | Commercial (free tiers) | Windows/Linux server | Yes (primary) | ITAM asset inventory, on-prem monitoring, IPAM/port mapping & sensors |
+| [natlas](https://github.com/MJL85/natlas) / [Scanopy](https://github.com/scanopy/scanopy) / [atlas-portmap](https://github.com/orionparker33/atlas-portmap) / [SwitchMap](https://github.com/gais3ric/switchmap) / [Switch Miner](https://sourceforge.net/projects/switchminer/) | OSS ($0) | CLI / Go binary / Docker | Mostly SNMP/LLDP | Point switch-port mapping, rack faceplates & workload auto-maps |
+| [Nmap](https://nmap.org/) / [Masscan](https://github.com/robertdavidgraham/masscan) / [PortFinder](https://github.com/packetThrower/PortFinder) | OSS ($0) | Local CLI | No | Fast IP/port sweeps & zero-cred local NIC LLDP/CDP cable trace |
+| [NetBox](https://netboxlabs.com/) / [Nautobot](https://nautobot.com/) | Apache-2.0 ($0) | Server + PostgreSQL + Redis | N/A (SoT) | Authoritative DCIM/IPAM Source of Truth & automation state |
+| [Oxidized](https://github.com/ytti/oxidized) / [Batfish](https://batfish.org/) | Apache-2.0 ($0) | Daemon / Docker | No | Continuous Git config backups & offline mathematical config analysis |
+
+See the full 30+ tool comparison (commercial platforms, ITAM/port mappers, GitHub switch-discovery projects, TCO breakdown & "Better Together" pairing guide) in **[Product Comparison (`docs/comparison.md`)](docs/comparison.md)**.
+
+---
+
 ## Documentation & Guides
 
 * **[GitHub Pages Showcase (Spindle the Spider)](docs/index.html)**: Kawaii neon synthwave landing page with an interactive preview of Spindle's live IDF CLI animations.
+* **[Product Comparison (`docs/comparison.md`)](docs/comparison.md)**: Objective 30+ tool comparison against commercial platforms (Auvik, SolarWinds NTM/NPM, IP Fabric, NetBrain, Forward Networks, Lansweeper, OpUtils, PRTG) and open-source/GitHub tools (Netdisco, LibreNMS, NetXMS, NetBox, Nautobot, Oxidized, Batfish, natlas, Scanopy, atlas-portmap, SwitchMap, Switch Miner, Nmap, PortFinder).
 * **[Junior Operator Playbook (Zero-Knowledge Beginner Guide)](docs/junior_operator_playbook.md)**: Beginner-friendly step-by-step walkthrough for technicians who only know basic IP concepts.
 * **[Agent & Contributor Architecture Guide](AGENTS.md)**: Operational guardrails, zero-blast-radius rules, and code architecture.
 * **[Model & Prompt Routing Strategy](docs/model_prompt_routing_strategy.md)**: [Google Gemini](https://ai.google.dev/gemini-api/docs/models) capability/cost routing matrix, thinking-level policy, quota fallback chains, and swarm task assignment.
