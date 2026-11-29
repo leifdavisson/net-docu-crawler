@@ -82,6 +82,11 @@ def _sample_multi_vendor_devices() -> dict:
             "hostname": "UNREACHABLE-HOST",
             "status": "failed",
         },
+        "192.0.2.100": {
+            "ip": "192.0.2.100",
+            "hostname": "UNSUPPORTED-ENDPOINT",
+            "status": "unsupported",
+        },
     }
 
 
