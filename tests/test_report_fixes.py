@@ -1151,8 +1151,8 @@ radius-server key CiscoRadKey202
  key-string 7 CiscoKeyString303
  ip ospf message-digest-key 1 md5 7 CiscoOspfMd5Key404
  standby 10 authentication md5 key-string 7 CiscoHsrpKey505
-wpa-pre-shared-key="MikrotikWpaKey606"
-wpa2-pre-shared-key=MikrotikWpa2Key707
+wpa-pre-shared-key="testwpakey111111"
+wpa2-pre-shared-key=testwpa2key22222
 """
     scrubbed = sanitize_raw_config(raw)
     for leaked in (
@@ -1170,7 +1170,7 @@ wpa2-pre-shared-key=MikrotikWpa2Key707
         "CiscoKeyString303",
         "CiscoOspfMd5Key404",
         "CiscoHsrpKey505",
-        "MikrotikWpaKey606",
-        "MikrotikWpa2Key707",
+        "testwpakey111111",
+        "testwpa2key22222",
     ):
         assert leaked not in scrubbed, f"Secret {leaked!r} survived sanitize_raw_config()"
