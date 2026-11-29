@@ -179,13 +179,13 @@ def _iter_edge_port_pairs(edge: dict[str, Any]) -> list[tuple[str, str, str]]:
 
 
 def _iter_crawled_devices(devices_dict: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
-    """Return deterministically sorted crawled device records."""
+    """Return deterministically sorted successfully crawled device records."""
     items: list[tuple[str, dict[str, Any]]] = []
     for ip_key, dev in (devices_dict or {}).items():
         if not isinstance(dev, dict):
             continue
         status = str(dev.get("status") or "success").lower()
-        if status in ("failed", "unreachable", "skipped"):
+        if status != "success":
             continue
         items.append((ip_key, dev))
     items.sort(key=lambda kv: (str(kv[1].get("hostname") or kv[0]).lower(), kv[0]))
@@ -212,11 +212,11 @@ def export_netbox_csv_bundle(
     crawled = _iter_crawled_devices(devices_dict)
     written: list[str] = []
 
-    # 1. devices.csv
+    # 1. devices.csv (NetBox 4.x schema uses `role` instead of legacy `device_role`)
     dev_path = os.path.join(nb_dir, "devices.csv")
     with open(dev_path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["name", "device_role", "manufacturer", "device_type", "site", "status", "serial", "comments"])
+        w.writerow(["name", "role", "manufacturer", "device_type", "site", "status", "serial", "comments"])
         for ip_key, dev in crawled:
             host = str(dev.get("hostname") or ip_key)
             role = str(dev.get("device_persona") or dev.get("device_type") or "network-device")
@@ -317,10 +317,12 @@ def export_netbox_csv_bundle(
             w.writerow([vid_s, vname, site, "active", vdesc])
     written.append(vlan_path)
 
-    # 6. cables.csv (from canonical bidirectional graph edges)
+    # 6. cables.csv (from canonical bidirectional graph edges; 1:1 per interface for NetBox import safety)
     cable_path = os.path.join(nb_dir, "cables.csv")
     model = build_topology_graph_model(devices_dict, trunk_audit=trunk_audit)
+    crawled_hosts = {str(dev.get("hostname") or ip_k) for ip_k, dev in crawled}
     host_by_id = {str(n["id"]): str(n.get("hostname") or n["id"]) for n in model.get("nodes") or []}
+    used_terminations: set[tuple[str, str]] = set()
     with open(cable_path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(
@@ -338,11 +340,17 @@ def export_netbox_csv_bundle(
         for e in model.get("edges") or []:
             src_h = host_by_id.get(str(e.get("source") or ""), "")
             dst_h = host_by_id.get(str(e.get("target") or ""), "")
-            if not (src_h and dst_h):
+            if not (src_h and dst_h) or src_h not in crawled_hosts or dst_h not in crawled_hosts:
                 continue
             for src_p, dst_p, spd in _iter_edge_port_pairs(e):
                 if not (src_p and dst_p):
                     continue
+                term_a = (src_h.lower(), src_p.lower())
+                term_b = (dst_h.lower(), dst_p.lower())
+                if term_a in used_terminations or term_b in used_terminations:
+                    continue
+                used_terminations.add(term_a)
+                used_terminations.add(term_b)
                 w.writerow([src_h, "dcim.interface", src_p, dst_h, "dcim.interface", dst_p, "connected", spd])
     written.append(cable_path)
 
@@ -374,6 +382,9 @@ def export_containerlab_topology(
         "  nodes:",
     ]
 
+    layer_by_host = {
+        str(n.get("hostname") or n["id"]).lower(): int(n.get("layer", 2) or 0) + 1 for n in model.get("nodes") or []
+    }
     slug_by_host: dict[str, str] = {}
     used_slugs: set[str] = set()
     for ip_key, dev in crawled:
@@ -392,6 +403,7 @@ def export_containerlab_topology(
         lines.append(f"      kind: {kind}")
         lines.append(f"      image: {image}")
         lines.append("      labels:")
+        lines.append(f"        graph-level: {layer_by_host.get(host.lower(), 2)}")
         lines.append(f"        orig_hostname: {_yaml_scalar(host)}")
         lines.append(f"        orig_mgmt_ip: {_yaml_scalar(dev.get('ip') or ip_key)}")
         lines.append(f"        orig_vendor: {_yaml_scalar(dev.get('vendor') or 'Unknown')}")
