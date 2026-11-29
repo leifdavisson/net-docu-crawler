@@ -4393,8 +4393,21 @@ class InteractiveHTMLTopologyRenderer(TopologyRenderer):
         return output_path
 
 
+class VisioVsdxTopologyRenderer(TopologyRenderer):
+    """Zero-dependency native Microsoft Visio (``.vsdx``) multi-page topology renderer."""
+
+    name = "visio_vsdx"
+    default_filename = "topology_diagrams.vsdx"
+
+    def render(self, graph_model: dict[str, Any], output_path: str) -> str:
+        from net_docu_crawler.vsdx_exporter import export_graph_model_to_vsdx
+
+        return export_graph_model_to_vsdx(graph_model, output_path)
+
+
 RENDERER_REGISTRY: dict[str, type[TopologyRenderer]] = {
     InteractiveHTMLTopologyRenderer.name: InteractiveHTMLTopologyRenderer,
+    VisioVsdxTopologyRenderer.name: VisioVsdxTopologyRenderer,
 }
 
 

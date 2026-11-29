@@ -2625,6 +2625,14 @@ def _write_standard_deliverables(
     )
     spindle_emit(f"[+] Generated interactive topology viewer: {topo_html_path}")
 
+    topo_vsdx_path = os.path.join(run_output_dir, "topology_diagrams.vsdx")
+    report_generator.generate_visio_vsdx(
+        devices_dict,
+        output_path=topo_vsdx_path,
+        trunk_audit=trunk_audit,
+    )
+    spindle_emit(f"[+] Generated native Microsoft Visio (.vsdx) workbook: {topo_vsdx_path}")
+
     bom_path = os.path.join(run_output_dir, "bom_hardware_sizing.csv")
     report_generator.generate_bom_hardware_sizing(
         devices_dict, output_path=bom_path, target_vendor=target_vendor or "juniper"
@@ -2647,6 +2655,7 @@ def _write_standard_deliverables(
         (health_rep_path, os.path.join(rep_dir, "health_check_report.md")),
         (followup_path, os.path.join(rep_dir, "manual_followup_report.md")),
         (topo_html_path, os.path.join(rep_dir, "topology_interactive.html")),
+        (topo_vsdx_path, os.path.join(rep_dir, "topology_diagrams.vsdx")),
     ]
     for src_p, dst_p in _layer_copies:
         if os.path.isfile(src_p):
