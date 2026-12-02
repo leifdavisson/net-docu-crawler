@@ -1606,7 +1606,7 @@ class CrawlOptions:
     export_inventory: bool = False
     push_netbox: bool = False
     netbox_url: str = ""
-    netbox_token: str = ""
+    netbox_token: str = field(default="", repr=False)
     netbox_insecure: bool = False
 
 
@@ -1648,6 +1648,13 @@ _CRAWL_OPTION_DEFAULTS: dict[str, object] = {
     "gnmi": False,
     "gnmi_port": 57400,
     "gnmi_insecure": False,
+    "export_netbox": False,
+    "export_containerlab": False,
+    "export_inventory": False,
+    "push_netbox": False,
+    "netbox_url": "",
+    "netbox_token": "",
+    "netbox_insecure": False,
 }
 
 
@@ -2143,6 +2150,7 @@ def _execute_crawl(cfg: CrawlOptions) -> list[dict]:
         save_baseline=cfg.save_baseline,
         compare_baseline=cfg.compare_baseline,
         logs_dir=logs_dir,
+        site=cfg.site,
         export_netbox=cfg.export_netbox,
         export_containerlab=cfg.export_containerlab,
         export_inventory=cfg.export_inventory,
@@ -2631,20 +2639,17 @@ def _write_standard_deliverables(
     )
     spindle_emit(f"[+] Generated manual follow-up report: {followup_path}")
 
+    from net_docu_crawler.topology_renderer import render_topology_deliverables
+
     topo_html_path = os.path.join(run_output_dir, "topology_interactive.html")
-    report_generator.generate_interactive_topology_html(
+    topo_vsdx_path = os.path.join(run_output_dir, "topology_diagrams.vsdx")
+    render_topology_deliverables(
         devices_dict,
-        output_path=topo_html_path,
+        run_output_dir,
         trunk_audit=trunk_audit,
+        renderer_names=("interactive_html", "visio_vsdx"),
     )
     spindle_emit(f"[+] Generated interactive topology viewer: {topo_html_path}")
-
-    topo_vsdx_path = os.path.join(run_output_dir, "topology_diagrams.vsdx")
-    report_generator.generate_visio_vsdx(
-        devices_dict,
-        output_path=topo_vsdx_path,
-        trunk_audit=trunk_audit,
-    )
     spindle_emit(f"[+] Generated native Microsoft Visio (.vsdx) workbook: {topo_vsdx_path}")
 
     bom_path = os.path.join(run_output_dir, "bom_hardware_sizing.csv")
@@ -2676,6 +2681,21 @@ def _write_standard_deliverables(
             shutil.copy2(src_p, dst_p)
 
 
+def _sanitize_url_for_log(raw_url: str) -> str:
+    """Strip any embedded userinfo (`user:pass@`) before echoing a URL to terminal logs."""
+    import urllib.parse
+
+    parsed = urllib.parse.urlsplit((raw_url or "").strip())
+    if not parsed.scheme or not parsed.hostname:
+        return (raw_url or "").strip()
+    netloc = parsed.hostname
+    if ":" in netloc and not netloc.startswith("["):
+        netloc = f"[{netloc}]"
+    if parsed.port:
+        netloc = f"{netloc}:{parsed.port}"
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+
+
 def _write_optional_migration_deliverables(
     devices_dict: dict[str, dict],
     run_output_dir: str,
@@ -2683,6 +2703,7 @@ def _write_optional_migration_deliverables(
     save_baseline: str,
     compare_baseline: str,
     trunk_audit: dict | None = None,
+    default_site: str = "Default",
     export_netbox: bool = False,
     export_containerlab: bool = False,
     export_inventory: bool = False,
@@ -2710,16 +2731,16 @@ def _write_optional_migration_deliverables(
                 report_generator.generate_target_migration_configs(
                     scoped_devs, target_vendor=tv, output_path=target_cfg_path
                 )
-                print(f"[+] Generated target vendor migration configs ({suffix}): {target_cfg_path}")
+                spindle_emit(f"[+] Generated target vendor migration configs ({suffix}): {target_cfg_path}")
 
     if save_baseline:
         report_generator.save_baseline_state(devices_dict, output_path=save_baseline)
-        print(f"[+] Saved pre-cutover baseline state to: {save_baseline}")
+        spindle_emit(f"[+] Saved pre-cutover baseline state to: {save_baseline}")
 
     if compare_baseline:
         ver_path = os.path.join(run_output_dir, "migration_verification_report.md")
         report_generator.compare_baseline_state(devices_dict, baseline_path=compare_baseline, output_path=ver_path)
-        print(f"[+] Generated post-cutover verification diff report: {ver_path}")
+        spindle_emit(f"[+] Generated post-cutover verification diff report: {ver_path}")
 
     if export_netbox or export_containerlab or export_inventory or push_netbox:
         from net_docu_crawler.peer_exporters import (
@@ -2728,8 +2749,14 @@ def _write_optional_migration_deliverables(
             export_netbox_csv_bundle,
         )
 
+        resolved_site = default_site if (default_site and default_site != "auto") else "Default"
         if export_netbox or push_netbox:
-            nb_files = export_netbox_csv_bundle(devices_dict, run_output_dir, trunk_audit=trunk_audit)
+            nb_files = export_netbox_csv_bundle(
+                devices_dict,
+                run_output_dir,
+                default_site=resolved_site,
+                trunk_audit=trunk_audit,
+            )
             nb_dir = os.path.dirname(nb_files[0])
             spindle_emit(f"[+] Exported NetBox/Nautobot bulk CSVs ({len(nb_files)} files): {nb_dir}")
             if push_netbox:
@@ -2738,15 +2765,18 @@ def _write_optional_migration_deliverables(
                 nb_url = netbox_url or os.environ.get("NETBOX_URL", "")
                 nb_tok = netbox_token or os.environ.get("NETBOX_TOKEN", "")
                 stats = push_netbox_csv_bundle(nb_dir, nb_url, nb_tok, verify_tls=not netbox_insecure)
+                safe_url = _sanitize_url_for_log(nb_url)
                 spindle_emit(
-                    f"[+] Pushed NetBox CSV bundle to {nb_url} (NetBox {stats['netbox_version']}, "
+                    f"[+] Pushed NetBox CSV bundle to {safe_url} (NetBox {stats['netbox_version']}, "
                     f"created={stats['created']}, errors={len(stats['errors'])})"
                 )
+                for err in (stats.get("errors") or [])[:5]:
+                    spindle_emit(f"[!] NetBox sync warning: {err}")
         if export_containerlab:
             clab_path = export_containerlab_topology(devices_dict, run_output_dir, trunk_audit=trunk_audit)
             spindle_emit(f"[+] Exported Containerlab digital-twin topology: {clab_path}")
         if export_inventory:
-            inv_files = export_automation_inventories(devices_dict, run_output_dir)
+            inv_files = export_automation_inventories(devices_dict, run_output_dir, default_site=resolved_site)
             spindle_emit(
                 f"[+] Exported Oxidized/Ansible/Nornir inventories ({len(inv_files)} files): {os.path.dirname(inv_files[0])}"
             )
@@ -2954,6 +2984,7 @@ def render_deliverables_from_dataset(
     save_baseline: str = "",
     compare_baseline: str = "",
     logs_dir: str = "",
+    site: str = "",
     export_netbox: bool = False,
     export_containerlab: bool = False,
     export_inventory: bool = False,
@@ -3018,6 +3049,7 @@ def render_deliverables_from_dataset(
             save_baseline,
             compare_baseline,
             trunk_audit=trunk_audit,
+            default_site=site,
             export_netbox=export_netbox,
             export_containerlab=export_containerlab,
             export_inventory=export_inventory,
@@ -3042,6 +3074,7 @@ def render_from_dataset_file(
     target_vendor: str = "",
     save_baseline: str = "",
     compare_baseline: str = "",
+    site: str = "",
     export_netbox: bool = False,
     export_containerlab: bool = False,
     export_inventory: bool = False,
@@ -3071,6 +3104,7 @@ def render_from_dataset_file(
         target_vendor=target_vendor,
         save_baseline=save_baseline,
         compare_baseline=compare_baseline,
+        site=site,
         export_netbox=export_netbox,
         export_containerlab=export_containerlab,
         export_inventory=export_inventory,
@@ -3271,6 +3305,7 @@ def reparse_logs_dir(
     target_vendor: str = "",
     save_baseline: str = "",
     compare_baseline: str = "",
+    site: str = "",
     export_netbox: bool = False,
     export_containerlab: bool = False,
     export_inventory: bool = False,
@@ -3335,6 +3370,7 @@ def reparse_logs_dir(
         save_baseline=save_baseline,
         compare_baseline=compare_baseline,
         logs_dir=logs_dir,
+        site=site,
         export_netbox=export_netbox,
         export_containerlab=export_containerlab,
         export_inventory=export_inventory,
@@ -3664,6 +3700,17 @@ def main():
     if args.no_online_oui:
         os.environ["NET_DOCU_OFFLINE_OUI"] = "1"
 
+    if args.push_netbox:
+        nb_url_check = (args.netbox_url or os.environ.get("NETBOX_URL", "")).strip()
+        nb_tok_check = (args.netbox_token or os.environ.get("NETBOX_TOKEN", "")).strip()
+        if not nb_url_check or not nb_tok_check or not nb_url_check.lower().startswith(("http://", "https://")):
+            print(
+                "[-] Error: --push-netbox requires both --netbox-url (or NETBOX_URL) with http(s):// "
+                "and --netbox-token (or NETBOX_TOKEN).",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
     print_startup_banner()
 
     exp_netbox = bool(args.export_netbox or args.export_all_peers)
@@ -3681,6 +3728,7 @@ def main():
                 target_vendor=args.target_vendor,
                 save_baseline=args.save_baseline,
                 compare_baseline=args.compare_baseline,
+                site=args.site,
                 export_netbox=exp_netbox,
                 export_containerlab=exp_clab,
                 export_inventory=exp_inv,
@@ -3702,6 +3750,7 @@ def main():
                 target_vendor=args.target_vendor,
                 save_baseline=args.save_baseline,
                 compare_baseline=args.compare_baseline,
+                site=args.site,
                 export_netbox=exp_netbox,
                 export_containerlab=exp_clab,
                 export_inventory=exp_inv,
@@ -3759,7 +3808,8 @@ def main():
             netbox_insecure=args.netbox_insecure,
         )
         result_devices = crawl_network(config=options)
-    except ValueError:
+    except ValueError as exc:
+        print(f"[-] Error: {exc}", file=sys.stderr)
         sys.exit(1)
     elapsed = format_duration(time.time() - t_start)
     print(f"\n[+] Total crawl and documentation runtime: {elapsed}")

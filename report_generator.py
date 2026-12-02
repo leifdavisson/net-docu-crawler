@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Leif Davisson <leifdavisson@gmail.com>
+# SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
@@ -7196,12 +7197,13 @@ def generate_interactive_topology_html(
     trunk_audit: dict | None = None,
 ) -> str:
     """Generate the self-contained interactive topology viewer via ``topology_renderer``."""
+    from net_docu_crawler.mascot import spindle_emit
     from net_docu_crawler.topology_renderer import build_topology_graph_model, get_topology_renderer
 
     model = build_topology_graph_model(devices, trunk_audit=trunk_audit)
     renderer = get_topology_renderer("interactive_html")
     written = renderer.render(model, output_path)
-    print(f"[+] Interactive topology viewer written to: {written}")
+    spindle_emit(f"[+] Interactive topology viewer written to: {written}")
     return written
 
 
@@ -7211,10 +7213,11 @@ def generate_visio_vsdx(
     trunk_audit: dict | None = None,
 ) -> str:
     """Generate a native multi-page Microsoft Visio (``.vsdx``) topology workbook."""
+    from net_docu_crawler.mascot import spindle_emit
     from net_docu_crawler.topology_renderer import build_topology_graph_model, get_topology_renderer
 
     model = build_topology_graph_model(devices, trunk_audit=trunk_audit)
     renderer = get_topology_renderer("visio_vsdx")
     written = renderer.render(model, output_path)
-    print(f"[+] Native Microsoft Visio (.vsdx) topology written to: {written}")
+    spindle_emit(f"[+] Native Microsoft Visio (.vsdx) topology written to: {written}")
     return written
