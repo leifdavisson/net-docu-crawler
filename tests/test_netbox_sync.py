@@ -376,3 +376,21 @@ def test_cli_push_netbox_args():
     assert args.push_netbox is True
     assert args.netbox_url == "https://netbox.example.com"
     assert args.netbox_insecure is True
+
+
+def test_crawl_options_redacts_token_and_sanitizes_url_userinfo(monkeypatch, capsys):
+    from net_docu_crawler.crawler import CrawlOptions, _sanitize_url_for_log, main
+
+    opts = CrawlOptions(netbox_url="https://netbox.example.com", netbox_token="testtoken111111")
+    assert "testtoken111111" not in repr(opts)
+    assert _sanitize_url_for_log("https://admin:pass111@netbox.example.com:8443/api/?foo=1") == (
+        "https://netbox.example.com:8443/api/"
+    )
+
+    monkeypatch.delenv("NETBOX_URL", raising=False)
+    monkeypatch.delenv("NETBOX_TOKEN", raising=False)
+    monkeypatch.setattr("sys.argv", ["net-crawler", "--push-netbox", "--no-mascot"])
+    with pytest.raises(SystemExit) as exc_info:
+        main()
+    assert exc_info.value.code == 1
+    assert "--push-netbox requires both" in capsys.readouterr().err
