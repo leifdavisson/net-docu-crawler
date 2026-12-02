@@ -24,6 +24,7 @@ oui.txt
 *.log
 *.cfg
 *.conf
+*.vsdx
 
 # OS / IDE files
 .DS_Store

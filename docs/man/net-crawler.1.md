@@ -123,6 +123,25 @@ Every target flows through a 4-tier identification cascade (local ARP OUI with h
 - `--reparse-logs RUN_DIR`
   Offline mode: replay `logs/*_raw_session.log` in `RUN_DIR` through the latest vendor drivers and regenerate all deliverables with zero network traffic.
 
+### Open-Source Ecosystem Peer Exporters & NetBox Sync
+
+- `--export-netbox`
+  Export [NetBox](https://netboxlabs.com/) / [Nautobot](https://nautobot.com/) bulk-import CSVs (`devices.csv`, `interfaces.csv`, `mac_addresses.csv`, `ip_addresses.csv`, `prefixes.csv`, `vlans.csv`, `cables.csv`) into `06_exports/netbox/`.
+- `--export-containerlab`
+  Export [Containerlab](https://containerlab.dev/) digital-twin topologies (`topology.clab.yml` and public-image `topology.smoke.clab.yml`) into `06_exports/containerlab/`.
+- `--export-inventory`
+  Export [Oxidized](https://github.com/ytti/oxidized) `oxidized_router.db`, [Ansible](https://docs.ansible.com/) `ansible_inventory.ini`, and [Nornir](https://nornir.readthedocs.io/) `nornir_hosts.yaml` into `06_exports/inventory/`.
+- `--export-all-peers`
+  Enable all open-source peer exporters (`--export-netbox`, `--export-containerlab`, `--export-inventory`).
+- `--push-netbox`
+  Export and idempotently push `06_exports/netbox/` CSVs to a live [NetBox](https://netboxlabs.com/docs/netbox/integrations/rest-api/) 4.x REST API (reads `--netbox-url`/`NETBOX_URL` and `--netbox-token`/`NETBOX_TOKEN`).
+- `--netbox-url URL`
+  Target NetBox base URL for `--push-netbox` (defaults to `NETBOX_URL` environment variable).
+- `--netbox-token TOKEN`
+  NetBox REST API token (`Token` v1 or `nbt_` Bearer v2) for `--push-netbox` (prefer `NETBOX_TOKEN` environment variable to keep secrets out of shell history).
+- `--netbox-insecure`
+  Skip TLS certificate verification for `--push-netbox` (lab/self-signed certificates only).
+
 ---
 
 ## EXAMPLES
@@ -172,6 +191,7 @@ python3 net_crawler.py --reparse-logs deliverables/10.1.0.1_20261114_195759_lan/
 | `L2_network_diagrams.md` | Mermaid L2 topology diagrams (confirmed links, STP root, wireless overlay) |
 | `L3_network_diagrams.md` | Mermaid L3 routed/SVI subnet & next-hop diagrams |
 | `topology_interactive.html` | Self-contained interactive HTML topology explorer |
+| `topology_diagrams.vsdx` | Native multi-page [Microsoft Visio](https://www.microsoft.com/microsoft-365/visio/flowchart-software) (`.vsdx`) L2 & L3 topology workbook with glued connectors and Shape Data |
 | `trunk_vlan_audit.md` | Cross-vendor trunk VLAN mismatch audit (`TRK-001`–`TRK-007`) |
 | `manual_followup_report.md` | Actionable checklist for unauthenticated, passive, or incomplete nodes |
 | `cisco_to_target_translation.md` | Cross-vendor protocol and configuration translation reference |
@@ -182,7 +202,8 @@ python3 net_crawler.py --reparse-logs deliverables/10.1.0.1_20261114_195759_lan/
 | `validate_cutover.sh` | Read-only post-cutover smoke test script |
 | `failed_hosts.json` | Unauthenticated/unsupported host log for `--retry-failed` |
 | `00_manifest/` | `collection_manifest.json`, `data_quality_report.md`, and `failures.csv` |
-| `01_raw/` – `05_reports/` | Layered raw, normalized, correlated, migration, and report artifacts |
+| `01_raw/` – `05_reports/` | Layered raw, normalized, correlated, migration, and report artifacts (including `05_reports/topology_diagrams.vsdx`) |
+| `06_exports/` | Optional NetBox/Nautobot CSVs, Containerlab `.clab.yml`, and Oxidized/Ansible/Nornir inventories |
 | `logs/` | Audit logs and per-device `*_raw_session.log` CLI transcripts |
 
 ---
