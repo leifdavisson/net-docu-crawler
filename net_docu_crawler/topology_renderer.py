@@ -2080,6 +2080,7 @@ def build_topology_graph_model(
                         "interface": str(nbr.get("remote_port") or "wan"),
                         "ip": rip,
                         "cidr": rip,
+                        "vrf": "default",
                         "mask_known": False,
                         "vlan_id": str(nbr.get("transit_vlan") or ""),
                         "vlan_name": "",
@@ -3141,14 +3142,16 @@ def build_topology_graph_model(
     # 6. Build canonical L3 routed graph & enriched L3 subnet list
     l3_graph = _build_l3_graph(nodes_by_id, dev_by_id, edges_list)
 
-    l3_map: dict[str, dict[str, Any]] = {}
+    l3_map: dict[tuple[str, str], dict[str, Any]] = {}
     for nid, nrec in nodes_by_id.items():
         for sub in nrec.get("l3_subnets") or []:
             cidr = sub["cidr"]
+            vrf_val = _normalize_vrf_name(sub.get("vrf"))
             entry = l3_map.setdefault(
-                cidr,
+                (vrf_val, cidr),
                 {
                     "cidr": cidr,
+                    "vrf": vrf_val,
                     "vlan_id": sub.get("vlan_id", ""),
                     "vlan_name": sub.get("vlan_name", ""),
                     "vlan_description": sub.get("vlan_description", ""),
@@ -3168,6 +3171,7 @@ def build_topology_graph_model(
                     "site": nrec["site"],
                     "interface": sub["interface"],
                     "ip": sub["ip"],
+                    "vrf": vrf_val,
                     "vlan_id": sub.get("vlan_id", ""),
                     "vlan_name": sub.get("vlan_name", ""),
                     "vlan_description": sub.get("vlan_description", ""),
@@ -3211,7 +3215,7 @@ def build_topology_graph_model(
         "edges": edges_list,
         "ap_nodes": ap_nodes_sorted,
         "wireless_aps": wireless_aps_sorted,
-        "l3_subnets": [l3_map[k] for k in sorted(l3_map.keys())],
+        "l3_subnets": [l3_map[k] for k in sorted(l3_map.keys(), key=lambda item: (item[1], item[0]))],
         "l3_graph": l3_graph,
     }
 
@@ -4394,7 +4398,7 @@ class InteractiveHTMLTopologyRenderer(TopologyRenderer):
 
 
 class VisioVsdxTopologyRenderer(TopologyRenderer):
-    """Zero-dependency native Microsoft Visio (``.vsdx``) multi-page topology renderer."""
+    """Zero-dependency native [Microsoft Visio](https://www.microsoft.com/microsoft-365/visio/flowchart-software) (``.vsdx`` / [MS-VSDX](https://learn.microsoft.com/office/client-developer/visio/visio-file-format-reference)) multi-page topology renderer."""
 
     name = "visio_vsdx"
     default_filename = "topology_diagrams.vsdx"

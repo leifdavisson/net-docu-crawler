@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Leif Davisson <leifdavisson@gmail.com>
+# SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
@@ -23,22 +24,47 @@ import csv
 import json
 import os
 import re
+import shutil
+import xml.etree.ElementTree as ET
+import zipfile
 
 import pytest
 
 from net_docu_crawler.crawler import expand_targets
+from net_docu_crawler.topology_renderer import render_topology_deliverables
 
 DATASET_PATH = "docs/net_docu_crawler/net_docu_crawler_dataset.json"
 ASSET_CSV_PATH = "docs/net_docu_crawler/asset_inventory.csv"
 CABLING_CSV_PATH = "docs/net_docu_crawler/migration_cabling_matrix.csv"
 L2_DIAGRAM_PATH = "docs/net_docu_crawler/L2_network_diagrams.md"
 L3_DIAGRAM_PATH = "docs/net_docu_crawler/L3_network_diagrams.md"
+VSDX_DIAGRAM_PATH = "docs/net_docu_crawler/topology_diagrams.vsdx"
 LIVE_REPORT_PATH = "docs/net_docu_crawler/net_docu_crawler_live_report.md"
 TRANSLATION_REPORT_PATH = "docs/net_docu_crawler/cisco_to_target_translation.md"
 BLUEPRINT_PATH = "docs/net_docu_crawler/Network_Analysis.md"
 SMOKE_SCRIPT_PATH = "docs/net_docu_crawler/validate_cutover.sh"
 PORT_ENDPOINT_CSV_PATH = "docs/net_docu_crawler/port_mac_endpoint_mapping.csv"
 FORTIOS_BACKUP_PATH = "scratch/fortios_Lab_LD2_backup.conf"
+
+
+def _assert_valid_vsdx_package(vsdx_path: str) -> None:
+    """Assert that a .vsdx deliverable exists and is a well-formed OPC ZIP/XML package."""
+    assert os.path.isfile(vsdx_path), f"Visio .vsdx deliverable missing: {vsdx_path}"
+    assert zipfile.is_zipfile(vsdx_path), f"Visio .vsdx is not a valid ZIP archive: {vsdx_path}"
+    required_xml = {
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "visio/document.xml",
+        "visio/pages/pages.xml",
+        "visio/pages/page1.xml",
+        "visio/pages/page2.xml",
+    }
+    with zipfile.ZipFile(vsdx_path, "r") as zf:
+        members = set(zf.namelist())
+        assert required_xml.issubset(members), f"Missing OPC parts in {vsdx_path}: {required_xml - members}"
+        for name in members:
+            if name.endswith((".xml", ".rels")):
+                ET.fromstring(zf.read(name))
 
 
 def _has_full_live_dataset() -> bool:
@@ -263,6 +289,9 @@ def test_master_network_analysis_migration_blueprint_and_smoke_script_consistenc
     assert "### 2.4 Port-to-Endpoint MAC Address Mapping" in bp
     assert "192.168.1.1" in bp
     assert "opnsense" in bp.lower()
+    assert "topology_diagrams.vsdx" in bp
+    if os.path.exists(VSDX_DIAGRAM_PATH):
+        _assert_valid_vsdx_package(VSDX_DIAGRAM_PATH)
 
     with open(SMOKE_SCRIPT_PATH, encoding="utf-8") as f:
         smoke = f.read()
@@ -329,8 +358,36 @@ def test_layered_deliverables_structure():
         "05_reports/L2_network_diagrams.md",
         "05_reports/L3_network_diagrams.md",
         "05_reports/protocol_translation_matrix.md",
+        "05_reports/topology_interactive.html",
+        "05_reports/topology_diagrams.vsdx",
+        "topology_diagrams.vsdx",
     ]
     if not os.path.isdir(os.path.join(base_dir, "00_manifest")):
         pytest.skip("Legacy non-layered output directory")
     for rel in required:
         assert os.path.isfile(os.path.join(base_dir, rel)), f"Missing layered deliverable: {rel}"
+    _assert_valid_vsdx_package(os.path.join(base_dir, "topology_diagrams.vsdx"))
+    _assert_valid_vsdx_package(os.path.join(base_dir, "05_reports/topology_diagrams.vsdx"))
+
+
+def test_layered_vsdx_package_parity(tmp_path):
+    """Verify root and 05_reports/ topology_diagrams.vsdx packages pass ZIP/XML checks."""
+    devices = {
+        "192.0.2.1": {
+            "ip": "192.0.2.1",
+            "hostname": "LAB-CORE-01",
+            "vendor": "Juniper Networks",
+            "model": "EX4600-40F",
+            "device_type": "switch",
+            "device_persona": "switch",
+            "status": "success",
+            "l3_interfaces": [{"interface": "irb.10", "ip_address": "192.0.2.1/24", "status": "up"}],
+        }
+    }
+    render_topology_deliverables(devices, str(tmp_path), renderer_names=("interactive_html", "visio_vsdx"))
+    rep_dir = tmp_path / "05_reports"
+    rep_dir.mkdir()
+    shutil.copy2(tmp_path / "topology_diagrams.vsdx", rep_dir / "topology_diagrams.vsdx")
+
+    _assert_valid_vsdx_package(str(tmp_path / "topology_diagrams.vsdx"))
+    _assert_valid_vsdx_package(str(rep_dir / "topology_diagrams.vsdx"))
