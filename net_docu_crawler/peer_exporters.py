@@ -4,17 +4,19 @@
 """Zero-dependency Open-Source Ecosystem Peer Exporters.
 
 Operates strictly offline on canonical ``devices_dict`` / ``net_docu_crawler_dataset.json``
-records and ``build_topology_graph_model()`` output to seed companion open-source
+records and ``build_topology_graph_model()`` output (powered by
+[netaddr](https://netaddr.readthedocs.io/)) to seed companion open-source
 network engineering platforms with zero extra network traffic:
 
 * **NetBox / Nautobot** (https://netboxlabs.com/ · https://nautobot.com/):
-  Bulk-import CSVs (``devices.csv``, ``interfaces.csv``, ``ip_addresses.csv``,
-  ``prefixes.csv``, ``vlans.csv``, ``cables.csv``).
-* **Containerlab** (https://containerlab.dev):
-  Runnable ``topology.clab.yml`` virtual digital-twin topology with vendor-kind
-  mapping and physical port mapping comments.
+  NetBox 4.2+ compatible bulk-import CSVs (``devices.csv``, ``interfaces.csv``,
+  ``mac_addresses.csv``, ``ip_addresses.csv``, ``prefixes.csv``, ``vlans.csv``,
+  ``cables.csv``).
+* **Containerlab** (https://containerlab.dev/):
+  Runnable ``topology.clab.yml`` and ``topology.smoke.clab.yml`` virtual
+  digital-twin topologies with vendor-kind mapping and physical port mapping comments.
 * **Oxidized / Ansible / Nornir** (https://github.com/ytti/oxidized ·
-  https://www.ansible.com/ · https://nornir.readthedocs.io/):
+  https://docs.ansible.com/ · https://nornir.readthedocs.io/):
   ``oxidized_router.db``, ``ansible_inventory.ini``, and ``nornir_hosts.yaml``.
 """
 
@@ -26,6 +28,8 @@ import re
 from typing import Any
 
 from netaddr import AddrFormatError, IPNetwork
+
+from net_docu_crawler.topology_resolver import is_generic_hostname, is_placeholder_serial
 
 # Canonical OS/vendor mapping:
 #   key -> (oxidized_model, ansible_network_os, nornir_platform, clab_kind, clab_image)
@@ -87,6 +91,30 @@ _PLATFORM_MAP: list[tuple[tuple[str, ...], tuple[str, str, str, str, str]]] = [
 
 _DEFAULT_PLATFORM = ("generic", "linux", "linux", "linux", "alpine:latest")
 
+_YAML_SPECIAL_LITERALS = frozenset(
+    {
+        "~",
+        "-",
+        "true",
+        "false",
+        "null",
+        "yes",
+        "no",
+        "on",
+        "off",
+        "y",
+        "n",
+        ".nan",
+        ".inf",
+        "+.inf",
+        "-.inf",
+    }
+)
+_IPV4_LINK_LOCAL_NET = IPNetwork("169.254.0.0/16")
+_IPV6_LINK_LOCAL_NET = IPNetwork("fe80::/10")
+_JUNOS_INTERNAL_NET = IPNetwork("128.0.0.0/16")
+_PLACEHOLDER_MACS = frozenset({"", "unknown", "none", "n/a", "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"})
+
 
 def _slug_node_name(raw: str) -> str:
     """Return a Containerlab/Ansible/DNS-safe node identifier."""
@@ -96,12 +124,24 @@ def _slug_node_name(raw: str) -> str:
     return cleaned.lower()
 
 
+def _strip_controls(text: str) -> str:
+    """Replace CR/LF/TAB runs with a single space and strip remaining C0/DEL control characters."""
+    s = re.sub(r"[\r\n\t]+", " ", text)
+    return re.sub(r"[\x00-\x1f\x7f]", "", s)
+
+
 def _yaml_scalar(val: Any) -> str:
     """Format a safe single-line YAML scalar without external PyYAML dependency."""
-    s = str(val if val is not None else "").replace("\r", " ").replace("\n", " ").strip()
+    s = _strip_controls(str(val if val is not None else "")).strip()
     if s == "":
         return '""'
-    if re.search(r"[:#\[\]{}&*!|>'\\%@`,?\" ]", s) or s.lower() in ("true", "false", "null", "yes", "no"):
+    needs_quotes = (
+        s.lower() in _YAML_SPECIAL_LITERALS
+        or bool(re.match(r"^[+-]?(?:\d|\.\d)", s))
+        or s.startswith(("-", "+"))
+        or bool(re.search(r"[:#\[\]{}&*!|>'\\%@`,?\"~ ]", s))
+    )
+    if needs_quotes:
         escaped = s.replace("\\", "\\\\").replace('"', '\\"')
         return f'"{escaped}"'
     return s
@@ -118,19 +158,49 @@ def _resolve_platform(dev: dict[str, Any]) -> tuple[str, str, str, str, str]:
     return _DEFAULT_PLATFORM
 
 
+def _resolve_site(dev: dict[str, Any], default_site: str = "Default") -> str:
+    """Resolve canonical device site from ``site``, ``site_code``, or ``default_site``."""
+    raw = _strip_controls(str(dev.get("site") or dev.get("site_code") or default_site or "Default")).strip()
+    if not raw or raw.lower() == "auto":
+        return "Default"
+    return raw
+
+
 def _infer_netbox_intf_type(port_name: str, speed_str: str = "") -> str:
     """Map interface name/speed to canonical NetBox interface type slugs."""
-    pl = (port_name or "").lower()
-    sl = (speed_str or "").lower()
-    if pl.startswith(("vlan", "irb", "lo", "bvi", "ae", "po", "port-channel", "bond", "bridge")):
-        if pl.startswith(("ae", "po", "port-channel", "bond")):
+    pl = (port_name or "").strip().lower()
+    sl = (speed_str or "").strip().lower()
+    if pl.startswith(
+        (
+            "vlan",
+            "irb",
+            "lo",
+            "bvi",
+            "svi",
+            "tun",
+            "wg",
+            "gre",
+            "vti",
+            "ipsec",
+            "st0",
+            "ae",
+            "po",
+            "port-channel",
+            "bond",
+            "bridge",
+            "reth",
+        )
+    ):
+        if pl.startswith(("ae", "po", "port-channel", "bond", "reth")):
             return "lag"
+        return "virtual"
+    if re.search(r"\.[1-9]\d*$", pl):
         return "virtual"
     if "100g" in sl or pl.startswith(("et-", "hu", "hundred")):
         return "100gbase-x-qsfp28"
     if "40g" in sl or pl.startswith(("fo", "forty")):
         return "40gbase-x-qsfpp"
-    if "25g" in sl or pl.startswith(("twentyfive",)):
+    if "25g" in sl or pl.startswith(("twentyfive", "twe")):
         return "25gbase-x-sfp28"
     if "10g" in sl or pl.startswith(("xe-", "te", "ten", "sfp-sfpplus")):
         return "10gbase-x-sfpp"
@@ -142,20 +212,51 @@ def _infer_netbox_intf_type(port_name: str, speed_str: str = "") -> str:
 
 
 def _parse_cidr(ip_str: str) -> tuple[str, str]:
-    """Return (host_cidr, network_cidr) or ('', '') if unparseable."""
+    """Return ``(host_cidr, network_cidr)`` or ``('', '')`` if invalid/internal/link-local.
+
+    Strips IPv6 ``%zone`` identifiers, rejects loopback, unspecified, multicast,
+    link-local (``169.254.0.0/16`` and ``fe80::/10``), and Junos internal fabric
+    addresses (``128.0.0.0/16``). Bare IPs and ``/32`` or ``/128`` host addresses
+    return an empty ``network_cidr`` so they are omitted from ``prefixes.csv``.
+    """
     raw = (ip_str or "").strip()
-    if not raw:
+    if not raw or raw.lower() in ("unassigned", "down", "up", "unset", "n/a", "none", "0.0.0.0", "::", "unnumbered"):
         return "", ""
+
+    has_explicit_mask = False
     parts = raw.split()
     if len(parts) == 2 and "/" not in parts[0]:
-        raw = f"{parts[0]}/{parts[1]}"
+        addr_part = parts[0].split("%", 1)[0]
+        raw_norm = f"{addr_part}/{parts[1]}"
+        has_explicit_mask = True
+    elif "/" in parts[0]:
+        addr_part, mask_part = parts[0].split("/", 1)
+        addr_part = addr_part.split("%", 1)[0]
+        raw_norm = f"{addr_part}/{mask_part}"
+        has_explicit_mask = True
+    else:
+        raw_norm = parts[0].split("%", 1)[0]
+
     try:
-        net = IPNetwork(raw)
-        if net.ip.is_loopback():
-            return "", ""
-        return f"{net.ip}/{net.prefixlen}", str(net.cidr)
+        net = IPNetwork(raw_norm)
     except (AddrFormatError, ValueError):
         return "", ""
+
+    ip_obj = net.ip
+    if ip_obj.is_loopback() or ip_obj.is_multicast() or ip_obj.value == 0:
+        return "", ""
+    if ip_obj.version == 4:
+        if ip_obj in _IPV4_LINK_LOCAL_NET or ip_obj in _JUNOS_INTERNAL_NET:
+            return "", ""
+        is_host_prefix = net.prefixlen == 32
+    else:
+        if ip_obj in _IPV6_LINK_LOCAL_NET:
+            return "", ""
+        is_host_prefix = net.prefixlen == 128
+
+    host_cidr = f"{ip_obj}/{net.prefixlen}"
+    net_cidr = "" if (not has_explicit_mask or is_host_prefix) else str(net.cidr)
+    return host_cidr, net_cidr
 
 
 def _iter_edge_port_pairs(edge: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -187,9 +288,96 @@ def _iter_crawled_devices(devices_dict: dict[str, dict[str, Any]]) -> list[tuple
         status = str(dev.get("status") or "success").lower()
         if status != "success":
             continue
-        items.append((ip_key, dev))
-    items.sort(key=lambda kv: (str(kv[1].get("hostname") or kv[0]).lower(), kv[0]))
+        items.append((str(ip_key).strip(), dev))
+    items.sort(key=lambda kv: (str(kv[1].get("hostname") or kv[0]).strip().lower(), kv[0]))
     return items
+
+
+def _build_export_names(crawled: list[tuple[str, dict[str, Any]]]) -> dict[str, str]:
+    """Precompute a canonical unique export device name per ``ip_key``.
+
+    Disambiguates generic factory-default hostnames (``OpenWrt``, ``MikroTik``,
+    ``opnsense``, etc.) and duplicate hostnames across crawled devices as
+    ``f"{host}-{ip_key}"``.
+    """
+    host_counts: dict[str, int] = {}
+    for ip_key, dev in crawled:
+        raw_h = _strip_controls(str(dev.get("hostname") or "")).strip()
+        eff_h = raw_h or ip_key
+        host_counts[eff_h.lower()] = host_counts.get(eff_h.lower(), 0) + 1
+
+    export_names: dict[str, str] = {}
+    used_lower: set[str] = set()
+    for ip_key, dev in crawled:
+        raw_h = _strip_controls(str(dev.get("hostname") or "")).strip()
+        if not raw_h:
+            cand = ip_key
+        elif is_generic_hostname(raw_h) or host_counts.get(raw_h.lower(), 0) > 1:
+            cand = f"{raw_h}-{ip_key}"
+        else:
+            cand = raw_h
+
+        if cand.lower() in used_lower:
+            cand = f"{cand}-{ip_key}"
+            idx = 2
+            base = cand
+            while cand.lower() in used_lower:
+                cand = f"{base}-{idx}"
+                idx += 1
+        used_lower.add(cand.lower())
+        export_names[ip_key] = cand
+    return export_names
+
+
+def _map_graph_nodes_to_ip_keys(
+    graph_model: dict[str, Any],
+    crawled: list[tuple[str, dict[str, Any]]],
+) -> dict[str, str]:
+    """Map crawled ``graph_model['nodes']`` IDs to their canonical ``crawled`` ``ip_key``."""
+    ip_to_key: dict[str, str] = {}
+    host_counts: dict[str, int] = {}
+    raw_host_by_key: dict[str, str] = {}
+
+    for ip_key, dev in crawled:
+        ip_to_key[ip_key] = ip_key
+        dev_ip = str(dev.get("ip") or "").strip()
+        if dev_ip:
+            ip_to_key.setdefault(dev_ip, ip_key)
+        raw_h = _strip_controls(str(dev.get("hostname") or "")).strip()
+        raw_host_by_key[ip_key] = raw_h
+        if raw_h:
+            hl = raw_h.lower()
+            host_counts[hl] = host_counts.get(hl, 0) + 1
+            short_l = hl.split(".", 1)[0]
+            if short_l != hl:
+                host_counts[short_l] = host_counts.get(short_l, 0) + 1
+
+    unique_host_to_key: dict[str, str] = {}
+    for ip_key, raw_h in raw_host_by_key.items():
+        if not raw_h or is_generic_hostname(raw_h):
+            continue
+        hl = raw_h.lower()
+        if host_counts.get(hl, 0) == 1:
+            unique_host_to_key[hl] = ip_key
+        short_l = hl.split(".", 1)[0]
+        if short_l and host_counts.get(short_l, 0) == 1:
+            unique_host_to_key.setdefault(short_l, ip_key)
+
+    node_id_to_key: dict[str, str] = {}
+    for n in graph_model.get("nodes") or []:
+        if not isinstance(n, dict) or not n.get("is_crawled", True):
+            continue
+        nid = str(n.get("id") or "")
+        if not nid:
+            continue
+        nip = str(n.get("ip") or "").strip()
+        matched_key = ip_to_key.get(nip)
+        if not matched_key:
+            nh = _strip_controls(str(n.get("hostname") or "")).strip().lower()
+            matched_key = unique_host_to_key.get(nh) or unique_host_to_key.get(nh.split(".", 1)[0])
+        if matched_key:
+            node_id_to_key[nid] = matched_key
+    return node_id_to_key
 
 
 def export_netbox_csv_bundle(
@@ -198,11 +386,11 @@ def export_netbox_csv_bundle(
     default_site: str = "Default",
     trunk_audit: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Export NetBox/Nautobot bulk-import CSVs to ``<output_dir>/06_exports/netbox/``.
+    """Export NetBox 4.2+ / Nautobot bulk-import CSVs to ``<output_dir>/06_exports/netbox/``.
 
-    Generates six canonical CSV files aligned with NetBox bulk-import schemas:
-    ``devices.csv``, ``interfaces.csv``, ``ip_addresses.csv``, ``prefixes.csv``,
-    ``vlans.csv``, and ``cables.csv``.
+    Generates seven canonical CSV files aligned with NetBox 4.2+ bulk-import schemas:
+    ``devices.csv``, ``interfaces.csv``, ``mac_addresses.csv``, ``ip_addresses.csv``,
+    ``prefixes.csv``, ``vlans.csv``, and ``cables.csv``.
     """
     from net_docu_crawler.topology_renderer import build_topology_graph_model
 
@@ -210,6 +398,7 @@ def export_netbox_csv_bundle(
     os.makedirs(nb_dir, exist_ok=True)
 
     crawled = _iter_crawled_devices(devices_dict)
+    export_names = _build_export_names(crawled)
     written: list[str] = []
 
     # 1. devices.csv (NetBox 4.x schema uses `role` instead of legacy `device_role`)
@@ -218,26 +407,31 @@ def export_netbox_csv_bundle(
         w = csv.writer(f)
         w.writerow(["name", "role", "manufacturer", "device_type", "site", "status", "serial", "comments"])
         for ip_key, dev in crawled:
-            host = str(dev.get("hostname") or ip_key)
-            role = str(dev.get("device_persona") or dev.get("device_type") or "network-device")
-            vendor = str(dev.get("vendor") or "Generic")
-            model = str(dev.get("model") or "Unknown")
-            site = str(dev.get("site") or default_site or "Default")
-            serial = str(dev.get("serial") or "")
-            if serial.lower() in ("unknown", "not specified", "default string", "0"):
-                serial = ""
+            host = export_names[ip_key]
+            role = str(dev.get("device_persona") or dev.get("device_type") or "network-device").strip() or (
+                "network-device"
+            )
+            vendor = str(dev.get("vendor") or "Generic").strip() or "Generic"
+            hw_model = str(dev.get("model") or "Unknown").strip() or "Unknown"
+            site = _resolve_site(dev, default_site)
+            raw_serial = str(dev.get("serial") or "").strip()
+            serial = "" if is_placeholder_serial(raw_serial) else raw_serial
             fw = str(dev.get("firmware") or "").strip()
-            comments = f"Mgmt IP: {dev.get('ip') or ip_key}" + (f" | Firmware: {fw}" if fw else "")
-            w.writerow([host, role, vendor, model, site, "active", serial, comments])
+            mgmt_ip = str(dev.get("ip") or ip_key).strip()
+            comments = f"Mgmt IP: {mgmt_ip}" + (f" | Firmware: {fw}" if fw else "")
+            w.writerow([host, role, vendor, hw_model, site, "active", serial, comments])
     written.append(dev_path)
 
-    # 2. interfaces.csv
+    # 2. interfaces.csv (NetBox 4.2+ rejects read-only `mac_address` on dcim.Interface CSV import)
+    # 3. mac_addresses.csv (`dcim.MACAddress` introduced in NetBox 4.2+)
     intf_path = os.path.join(nb_dir, "interfaces.csv")
+    mac_path = os.path.join(nb_dir, "mac_addresses.csv")
+    mac_rows: list[list[str]] = []
     with open(intf_path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["device", "name", "type", "enabled", "mac_address", "description"])
+        w.writerow(["device", "name", "type", "enabled", "description"])
         for ip_key, dev in crawled:
-            host = str(dev.get("hostname") or ip_key)
+            host = export_names[ip_key]
             seen_intfs: set[str] = set()
             for pname, pmeta in sorted((dev.get("interfaces_detail") or {}).items()):
                 if not isinstance(pmeta, dict):
@@ -246,24 +440,25 @@ def export_netbox_csv_bundle(
                 st = str(pmeta.get("status") or "up").lower()
                 enabled = "false" if ("admin" in st or "disabled" in st) else "true"
                 itype = _infer_netbox_intf_type(pname, str(pmeta.get("speed") or ""))
-                w.writerow(
-                    [
-                        host,
-                        pname,
-                        itype,
-                        enabled,
-                        str(pmeta.get("mac_address") or ""),
-                        str(pmeta.get("description") or ""),
-                    ]
-                )
+                desc = str(pmeta.get("description") or "")
+                w.writerow([host, pname, itype, enabled, desc])
+                mac = str(pmeta.get("mac_address") or "").strip()
+                if mac.lower() not in _PLACEHOLDER_MACS:
+                    mac_rows.append([mac, "dcim.interface", host, pname, desc])
             for l3 in dev.get("l3_interfaces") or []:
                 iname = str(l3.get("interface") or "").strip()
                 if iname and iname not in seen_intfs:
                     seen_intfs.add(iname)
-                    w.writerow([host, iname, _infer_netbox_intf_type(iname), "true", "", ""])
+                    w.writerow([host, iname, _infer_netbox_intf_type(iname), "true", ""])
     written.append(intf_path)
 
-    # 3. ip_addresses.csv & 4. prefixes.csv
+    with open(mac_path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["mac_address", "assigned_object_type", "device", "interface", "description"])
+        w.writerows(mac_rows)
+    written.append(mac_path)
+
+    # 4. ip_addresses.csv & 5. prefixes.csv (NetBox 4.2+ polymorphic `scope_type` + `scope_name`)
     ip_path = os.path.join(nb_dir, "ip_addresses.csv")
     pfx_path = os.path.join(nb_dir, "prefixes.csv")
     prefixes_seen: dict[str, tuple[str, str, str]] = {}
@@ -271,8 +466,8 @@ def export_netbox_csv_bundle(
         w = csv.writer(f)
         w.writerow(["address", "status", "device", "interface", "description"])
         for ip_key, dev in crawled:
-            host = str(dev.get("hostname") or ip_key)
-            site = str(dev.get("site") or default_site or "Default")
+            host = export_names[ip_key]
+            site = _resolve_site(dev, default_site)
             for l3 in dev.get("l3_interfaces") or []:
                 host_cidr, net_cidr = _parse_cidr(str(l3.get("ip_address") or ""))
                 if not host_cidr:
@@ -285,17 +480,17 @@ def export_netbox_csv_bundle(
 
     with open(pfx_path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["prefix", "status", "site", "vlan", "description"])
+        w.writerow(["prefix", "status", "scope_type", "scope_name", "vlan", "description"])
         for net_cidr in sorted(prefixes_seen):
             site, vid, desc = prefixes_seen[net_cidr]
-            w.writerow([net_cidr, "active", site, vid, desc])
+            w.writerow([net_cidr, "active", "dcim.site", site, vid, desc])
     written.append(pfx_path)
 
-    # 5. vlans.csv
+    # 6. vlans.csv
     vlan_path = os.path.join(nb_dir, "vlans.csv")
     vlans_seen: dict[tuple[str, str], tuple[str, str]] = {}
     for _ip_key, dev in crawled:
-        site = str(dev.get("site") or default_site or "Default")
+        site = _resolve_site(dev, default_site)
         raw_vlans = dev.get("vlans") or {}
         if isinstance(raw_vlans, dict):
             for vid, vinfo in raw_vlans.items():
@@ -317,11 +512,10 @@ def export_netbox_csv_bundle(
             w.writerow([vid_s, vname, site, "active", vdesc])
     written.append(vlan_path)
 
-    # 6. cables.csv (from canonical bidirectional graph edges; 1:1 per interface for NetBox import safety)
+    # 7. cables.csv (strictly physical direct L2 links; excludes logical edges and virtual/LAG interfaces)
     cable_path = os.path.join(nb_dir, "cables.csv")
-    model = build_topology_graph_model(devices_dict, trunk_audit=trunk_audit)
-    crawled_hosts = {str(dev.get("hostname") or ip_k) for ip_k, dev in crawled}
-    host_by_id = {str(n["id"]): str(n.get("hostname") or n["id"]) for n in model.get("nodes") or []}
+    graph_model = build_topology_graph_model(devices_dict, trunk_audit=trunk_audit)
+    node_id_to_key = _map_graph_nodes_to_ip_keys(graph_model, crawled)
     used_terminations: set[tuple[str, str]] = set()
     with open(cable_path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -337,13 +531,22 @@ def export_netbox_csv_bundle(
                 "label",
             ]
         )
-        for e in model.get("edges") or []:
-            src_h = host_by_id.get(str(e.get("source") or ""), "")
-            dst_h = host_by_id.get(str(e.get("target") or ""), "")
-            if not (src_h and dst_h) or src_h not in crawled_hosts or dst_h not in crawled_hosts:
+        for e in graph_model.get("edges") or []:
+            if e.get("transport_type", "direct_l2_uplink") != "direct_l2_uplink" or e.get("is_logical"):
                 continue
+            src_key = node_id_to_key.get(str(e.get("source") or ""), "")
+            dst_key = node_id_to_key.get(str(e.get("target") or ""), "")
+            if not (src_key and dst_key) or src_key == dst_key:
+                continue
+            src_h = export_names[src_key]
+            dst_h = export_names[dst_key]
             for src_p, dst_p, spd in _iter_edge_port_pairs(e):
                 if not (src_p and dst_p):
+                    continue
+                if _infer_netbox_intf_type(src_p) in ("virtual", "lag") or _infer_netbox_intf_type(dst_p) in (
+                    "virtual",
+                    "lag",
+                ):
                     continue
                 term_a = (src_h.lower(), src_p.lower())
                 term_b = (dst_h.lower(), dst_p.lower())
@@ -355,6 +558,13 @@ def export_netbox_csv_bundle(
     written.append(cable_path)
 
     return written
+
+
+def _format_clab_ifname(kind: str, idx: int, smoke_only: bool) -> str:
+    """Format Containerlab endpoint interface name per node ``kind``."""
+    if not smoke_only and kind == "cisco_xrd":
+        return f"Gi0-0-0-{idx - 1}"
+    return f"eth{idx}"
 
 
 def export_containerlab_topology(
@@ -380,11 +590,14 @@ def export_containerlab_topology(
     smoke_path = os.path.join(clab_dir, "topology.smoke.clab.yml")
 
     crawled = _iter_crawled_devices(devices_dict)
-    model = build_topology_graph_model(devices_dict, trunk_audit=trunk_audit)
-    layer_by_host = {
-        str(n.get("hostname") or n["id"]).lower(): int(n.get("layer", 2) or 0) + 1 for n in model.get("nodes") or []
-    }
-    host_by_id = {str(n["id"]): str(n.get("hostname") or n["id"]) for n in model.get("nodes") or []}
+    export_names = _build_export_names(crawled)
+    graph_model = build_topology_graph_model(devices_dict, trunk_audit=trunk_audit)
+    node_id_to_key = _map_graph_nodes_to_ip_keys(graph_model, crawled)
+    layer_by_key: dict[str, int] = {}
+    for n in graph_model.get("nodes") or []:
+        nid = str(n.get("id") or "")
+        if nid in node_id_to_key:
+            layer_by_key[node_id_to_key[nid]] = int(n.get("layer", 2) or 0) + 1
 
     def _render_clab_yaml(name: str, smoke_only: bool) -> str:
         lines = [
@@ -396,28 +609,32 @@ def export_containerlab_topology(
             "  nodes:",
         ]
 
-        slug_by_host: dict[str, str] = {}
+        slug_by_key: dict[str, str] = {}
+        kind_by_key: dict[str, str] = {}
         used_slugs: set[str] = set()
         for ip_key, dev in crawled:
-            host = str(dev.get("hostname") or ip_key)
-            base_slug = _slug_node_name(host)
+            export_name = export_names[ip_key]
+            orig_host = _strip_controls(str(dev.get("hostname") or ip_key)).strip() or ip_key
+            base_slug = _slug_node_name(export_name)
             slug = base_slug
             idx = 2
             while slug in used_slugs:
                 slug = f"{base_slug}-{idx}"
                 idx += 1
             used_slugs.add(slug)
-            slug_by_host[host.lower()] = slug
+            slug_by_key[ip_key] = slug
 
             _ox, _ans, _nornir, kind, image = _resolve_platform(dev)
             if smoke_only:
                 kind, image = "linux", "alpine:latest"
+            kind_by_key[ip_key] = kind
+
             lines.append(f"    {slug}:")
             lines.append(f"      kind: {kind}")
             lines.append(f"      image: {image}")
             lines.append("      labels:")
-            lines.append(f"        graph-level: {layer_by_host.get(host.lower(), 2)}")
-            lines.append(f"        orig_hostname: {_yaml_scalar(host)}")
+            lines.append(f"        graph-level: {layer_by_key.get(ip_key, 2)}")
+            lines.append(f"        orig_hostname: {_yaml_scalar(orig_host)}")
             lines.append(f"        orig_mgmt_ip: {_yaml_scalar(dev.get('ip') or ip_key)}")
             lines.append(f"        orig_vendor: {_yaml_scalar(dev.get('vendor') or 'Unknown')}")
             lines.append(f"        orig_model: {_yaml_scalar(dev.get('model') or 'Unknown')}")
@@ -430,26 +647,31 @@ def export_containerlab_topology(
         eth_counter: dict[str, int] = {}
         link_count = 0
 
-        for e in model.get("edges") or []:
-            src_h = host_by_id.get(str(e.get("source") or ""), "")
-            dst_h = host_by_id.get(str(e.get("target") or ""), "")
-            src_slug = slug_by_host.get(src_h.lower())
-            dst_slug = slug_by_host.get(dst_h.lower())
+        for e in graph_model.get("edges") or []:
+            src_key = node_id_to_key.get(str(e.get("source") or ""), "")
+            dst_key = node_id_to_key.get(str(e.get("target") or ""), "")
+            src_slug = slug_by_key.get(src_key)
+            dst_slug = slug_by_key.get(dst_key)
             if not (src_slug and dst_slug) or src_slug == dst_slug:
                 continue
 
+            src_kind = kind_by_key[src_key]
+            dst_kind = kind_by_key[dst_key]
             port_pairs = _iter_edge_port_pairs(e) or [
                 ("", "", str(e.get("speed_label") or e.get("speed") or "").strip())
             ]
             for src_p, dst_p, spd in port_pairs:
                 eth_counter[src_slug] = eth_counter.get(src_slug, 0) + 1
                 eth_counter[dst_slug] = eth_counter.get(dst_slug, 0) + 1
-                src_ep = f"{src_slug}:eth{eth_counter[src_slug]}"
-                dst_ep = f"{dst_slug}:eth{eth_counter[dst_slug]}"
-                spd_note = f" ({spd})" if spd else ""
-                lines.append(
-                    f'    - endpoints: ["{src_ep}", "{dst_ep}"]  # {src_p or "?"} <-> {dst_p or "?"}{spd_note}'
-                )
+                src_if = _format_clab_ifname(src_kind, eth_counter[src_slug], smoke_only)
+                dst_if = _format_clab_ifname(dst_kind, eth_counter[dst_slug], smoke_only)
+                src_ep = f"{src_slug}:{src_if}"
+                dst_ep = f"{dst_slug}:{dst_if}"
+                clean_sp = _strip_controls(src_p).strip() or "?"
+                clean_dp = _strip_controls(dst_p).strip() or "?"
+                clean_spd = _strip_controls(spd).strip()
+                spd_note = f" ({clean_spd})" if clean_spd else ""
+                lines.append(f'    - endpoints: ["{src_ep}", "{dst_ep}"]  # {clean_sp} <-> {clean_dp}{spd_note}')
                 link_count += 1
 
         if link_count == 0:
@@ -474,6 +696,7 @@ def export_automation_inventories(
     os.makedirs(inv_dir, exist_ok=True)
 
     crawled = _iter_crawled_devices(devices_dict)
+    export_names = _build_export_names(crawled)
     written: list[str] = []
 
     # 1. Oxidized router.db (https://github.com/ytti/oxidized)
@@ -481,32 +704,56 @@ def export_automation_inventories(
     ox_lines = [
         "# Oxidized router.db generated by Net-Docu-Crawler (format: hostname:model:ip)",
     ]
+    used_ox_hosts: set[str] = set()
     for ip_key, dev in crawled:
-        host = str(dev.get("hostname") or ip_key).replace(":", "_")
-        ip_addr = str(dev.get("ip") or ip_key)
+        raw_ip = _strip_controls(str(dev.get("ip") or ip_key)).strip().split("%", 1)[0]
+        ip_clean = re.sub(r"[\s#]+", "", raw_ip)
+        if not ip_clean or ":" in ip_clean:
+            # Colon-delimited router.db cannot safely embed unbracketed/colon IPv6 literals in field 3
+            continue
+        ox_host = re.sub(r"[\s:#]+", "_", _strip_controls(export_names[ip_key]).strip()).strip("_") or "device"
+        base_ox = ox_host
+        idx = 2
+        while ox_host.lower() in used_ox_hosts:
+            ox_host = f"{base_ox}_{idx}"
+            idx += 1
+        used_ox_hosts.add(ox_host.lower())
         ox_model, _ans, _nornir, _kind, _img = _resolve_platform(dev)
-        ox_lines.append(f"{host}:{ox_model}:{ip_addr}")
+        ox_lines.append(f"{ox_host}:{ox_model}:{ip_clean}")
     with open(ox_path, "w", encoding="utf-8") as f:
         f.write("\n".join(ox_lines) + "\n")
     written.append(ox_path)
 
-    # 2. Ansible INI inventory (https://www.ansible.com/)
+    # 2. Ansible INI inventory (https://docs.ansible.com/)
     ans_path = os.path.join(inv_dir, "ansible_inventory.ini")
     by_role: dict[str, list[str]] = {}
+    used_ans_hosts: set[str] = set()
     for ip_key, dev in crawled:
-        host = _slug_node_name(str(dev.get("hostname") or ip_key))
-        ip_addr = str(dev.get("ip") or ip_key)
-        role = _slug_node_name(str(dev.get("device_persona") or dev.get("device_type") or "network"))
-        site = str(dev.get("site") or default_site or "Default")
+        base_ans = _slug_node_name(export_names[ip_key])
+        ans_host = base_ans
+        if ans_host in used_ans_hosts:
+            ans_host = _slug_node_name(f"{export_names[ip_key]}-{ip_key}")
+            idx = 2
+            while ans_host in used_ans_hosts:
+                ans_host = f"{base_ans}-{idx}"
+                idx += 1
+        used_ans_hosts.add(ans_host)
+
+        raw_ip = _strip_controls(str(dev.get("ip") or ip_key)).strip().split("%", 1)[0]
+        ip_addr = re.sub(r"[\s#;]+", "", raw_ip)
+        role_group = _slug_node_name(str(dev.get("device_persona") or dev.get("device_type") or "network")).replace(
+            "-", "_"
+        )
+        site = _resolve_site(dev, default_site)
         _ox, ans_os, _nornir, _kind, _img = _resolve_platform(dev)
-        entry = f"{host} ansible_host={ip_addr} ansible_network_os={ans_os} site={_slug_node_name(site)}"
-        by_role.setdefault(role, []).append(entry)
+        entry = f"{ans_host} ansible_host={ip_addr} ansible_network_os={ans_os} site={_slug_node_name(site)}"
+        by_role.setdefault(role_group, []).append(entry)
 
     ans_lines = ["# Ansible inventory generated by Net-Docu-Crawler"]
-    for role in sorted(by_role):
+    for role_group in sorted(by_role):
         ans_lines.append("")
-        ans_lines.append(f"[{role}]")
-        ans_lines.extend(by_role[role])
+        ans_lines.append(f"[{role_group}]")
+        ans_lines.extend(by_role[role_group])
     with open(ans_path, "w", encoding="utf-8") as f:
         f.write("\n".join(ans_lines) + "\n")
     written.append(ans_path)
@@ -517,10 +764,12 @@ def export_automation_inventories(
     if not crawled:
         n_lines.append("{}")
     for ip_key, dev in crawled:
-        host = str(dev.get("hostname") or ip_key)
-        ip_addr = str(dev.get("ip") or ip_key)
+        host = export_names[ip_key]
+        ip_addr = str(dev.get("ip") or ip_key).strip().split("%", 1)[0]
         role = str(dev.get("device_persona") or dev.get("device_type") or "network")
-        site = str(dev.get("site") or default_site or "Default")
+        site = _resolve_site(dev, default_site)
+        raw_serial = str(dev.get("serial") or "").strip()
+        serial_val = "Unknown" if is_placeholder_serial(raw_serial) else raw_serial
         _ox, _ans, nornir_plat, _kind, _img = _resolve_platform(dev)
         n_lines.append(f"{_yaml_scalar(host)}:")
         n_lines.append(f"  hostname: {_yaml_scalar(ip_addr)}")
@@ -530,7 +779,7 @@ def export_automation_inventories(
         n_lines.append(f"    role: {_yaml_scalar(role)}")
         n_lines.append(f"    vendor: {_yaml_scalar(dev.get('vendor') or 'Unknown')}")
         n_lines.append(f"    model: {_yaml_scalar(dev.get('model') or 'Unknown')}")
-        n_lines.append(f"    serial: {_yaml_scalar(dev.get('serial') or 'Unknown')}")
+        n_lines.append(f"    serial: {_yaml_scalar(serial_val)}")
     with open(nornir_path, "w", encoding="utf-8") as f:
         f.write("\n".join(n_lines) + "\n")
     written.append(nornir_path)
