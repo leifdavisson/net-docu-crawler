@@ -2204,18 +2204,102 @@ def _render_l1_l2_cabling_and_errors_section(devices: dict) -> list[str]:
     return lines
 
 
+_NON_DATA_PORT_RE = re.compile(
+    r"^(?:me\d*|fxp\d*|vme\d*|em\d+|bme\d*|mgmt\d*|management\d*|oob\d*|"
+    r"ae\d+|reth\d+|po\d+|port-?channel\d+|trk\d+|dyn\d+|lag\d+|bond\d+|"
+    r"irb(?:\.\d+)?|vlan\d*|lo\d*|loopback\d*|tunnel\d*|nve\d*|vti\d*|gre\d*|vtep\d*)$",
+    re.IGNORECASE,
+)
+
+# Base physical data-plane port capacity per Virtual Chassis member for Junos fixed-chassis switches
+# whose empty SFP/SFP+/QSFP cages are omitted from `show interfaces terse`.
+_JUNOS_CHASSIS_PORT_SPECS: tuple[tuple[str, int], ...] = (
+    ("ex4600-40f", 28),   # 24x 1/10G SFP+ + 4x 40G QSFP+ base (expansion PICs added via show chassis hardware)
+    ("ex4650-48y", 56),   # 48x 25G SFP28 + 8x 100G QSFP28
+    ("ex4400-24x", 26),   # 24x 10G SFP+ + 2x 100G QSFP28
+    ("ex4400-48mp", 54),  # 48x Cu/mGig + 4x SFP28 + 2x 100G
+    ("ex4400-48p", 54),
+    ("ex4400-48t", 54),
+    ("ex4400-24mp", 30),
+    ("ex4400-24p", 30),
+    ("ex4400-24t", 30),
+    ("ex4100-48mp", 56),  # 48x Cu/mGig + 4x 10G SFP+ + 4x 25G SFP28
+    ("ex4100-48p", 56),
+    ("ex4100-48t", 56),
+    ("ex4100-24mp", 32),  # 24x Cu/mGig + 4x 10G SFP+ + 4x 25G SFP28
+    ("ex4100-24p", 32),
+    ("ex4100-24t", 32),
+    ("ex3400-48p", 54),   # 48x 1G Cu + 4x 10G SFP+ + 2x 40G QSFP+
+    ("ex3400-48t", 54),
+    ("ex3400-24p", 30),   # 24x 1G Cu + 4x 10G SFP+ + 2x 40G QSFP+
+    ("ex3400-24t", 30),
+    ("ex2300-48p", 52),   # 48x 1G Cu + 4x 10G SFP+
+    ("ex2300-48t", 52),
+    ("ex2300-24p", 28),   # 24x 1G Cu + 4x 10G SFP+
+    ("ex2300-24t", 28),
+    ("ex2300-c-12p", 14), # 12x 1G Cu + 2x 10G SFP+
+    ("ex2300-c-12t", 14),
+    ("qfx5100-48s", 54),  # 48x 10G SFP+ + 6x 40G QSFP+
+    ("qfx5100-24q", 24),
+)
+
+
+def _is_physical_data_port(if_name: str) -> bool:
+    """Return True if `if_name` represents a physical data-plane switch/router port (excluding mgmt/LAG/SVI)."""
+    clean = str(if_name or "").strip()
+    if not clean:
+        return False
+    if "." in clean:
+        return False
+    return not bool(_NON_DATA_PORT_RE.match(clean))
+
+
+def _resolve_physical_port_counts(dev: dict) -> tuple[int, int, int, int]:
+    """
+    Compute `(total_ports, active_ports, detected_data_ports, stack_members)` for a device.
+    Excludes non-data-plane interfaces (`me0`, `fxp0`, `irb`, `ae*`, `Trk*`, `Po*`, `Vlan*`) from
+    both total and active counts, and resolves physical chassis port capacity for Junos switches
+    whose empty SFP/SFP+/QSFP cages are omitted from `show interfaces terse`.
+    """
+    ints_detail = dev.get("interfaces_detail", {}) or {}
+    data_ints = {k: v for k, v in ints_detail.items() if _is_physical_data_port(k)}
+    detected = len(data_ints)
+    active = sum(1 for stats in data_ints.values() if str((stats or {}).get("status", "")).lower() == "up")
+
+    stack_members = int(dev.get("stack_members") or 0)
+    if stack_members <= 0:
+        fpc_slots = {
+            int(m.group(1))
+            for k in data_ints
+            for m in (re.match(r"^(?:ge|mge|xe|et|fe)-(\d+)/\d+/\d+$", k, re.IGNORECASE),)
+            if m
+        }
+        stack_members = len(fpc_slots) if fpc_slots else 1
+
+    chassis_ports = int(dev.get("chassis_physical_ports") or 0)
+    if chassis_ports <= 0:
+        vendor_l = str(dev.get("vendor") or "").lower()
+        model_l = str(dev.get("model") or "").lower()
+        if "juniper" in vendor_l or model_l.startswith(("ex", "qfx")):
+            for prefix, per_member_ports in _JUNOS_CHASSIS_PORT_SPECS:
+                if prefix in model_l:
+                    chassis_ports = per_member_ports * max(1, stack_members)
+                    break
+
+    total = max(detected, chassis_ports)
+    return total, active, detected, max(1, stack_members)
+
+
 def _render_port_utilization_section(devices: dict) -> list[str]:
     """Render interface port utilization summary table across succeeded infrastructure devices."""
     rows = []
     for ip, dev in devices.items():
         if not _is_network_infra(dev):
             continue
-        ints_detail = dev.get("interfaces_detail", {})
-        total = len(ints_detail)
+        total, connected, _detected, _members = _resolve_physical_port_counts(dev)
         if total == 0:
             continue
         hostname = dev.get("hostname") or ip
-        connected = sum(1 for stats in ints_detail.values() if str((stats or {}).get("status", "")).lower() == "up")
         pct = (connected / total * 100) if total > 0 else 0
         rows.append(f"| {hostname} | {connected} | {total} | {pct:.1f}% |")
 
@@ -3718,9 +3802,9 @@ def _collect_discovery_readiness_metrics(
             gw_devs.append(hostname)
         fhrp_total += len(dev.get("fhrp") or [])
 
-        ints_detail = dev.get("interfaces_detail") or {}
-        total_ports += len(ints_detail)
-        up_ports += sum(1 for s in ints_detail.values() if str((s or {}).get("status", "")).lower() == "up")
+        dev_total_ports, dev_up_ports, _det_ports, _members = _resolve_physical_port_counts(dev)
+        total_ports += dev_total_ports
+        up_ports += dev_up_ports
 
     single_gw_spof = len(gw_devs) == 1 and fhrp_total == 0
     if failed_hosts_count > 0:
@@ -5743,21 +5827,36 @@ def _resolve_target_vendor_for_device(dev: dict, target_vendor) -> str:
     return _TARGET_VENDOR_ALIASES.get(spec, spec or "juniper")
 
 
-def _recommend_replacement_sku(dev: dict, total_ports: int, poe_budget_w: float, target_vendor="juniper") -> str:
-    """Recommend a replacement hardware SKU for the target vendor (supporting persona=vendor maps)."""
+def _recommend_replacement_sku(
+    dev: dict,
+    total_ports: int,
+    poe_budget_w: float,
+    target_vendor="juniper",
+    *,
+    active_ports: int = 0,
+    stack_members: int = 1,
+) -> str:
+    """Recommend a replacement hardware SKU (or multi-unit stack/core split) for the target vendor."""
     tv = _resolve_target_vendor_for_device(dev, target_vendor)
     dtype = str(dev.get("device_type") or dev.get("device_persona") or "switch").lower()
     model_l = (dev.get("model") or "").lower()
     host_l = (dev.get("hostname") or "").lower()
     has_poe = poe_budget_w > 0 or bool((dev.get("poe") or {}).get("ports"))
+    optics_cnt = len(dev.get("optics", []) or [])
+    is_modular_chassis = any(tag in model_l for tag in ("5412", "5406", "5400", "4500", "4506", "4507", "4510", "6509", "9400", "9407", "9410"))
     is_core = (
         "core" in host_l
-        or "5412" in model_l
-        or "5406" in model_l
+        or is_modular_chassis
         or "ex4600" in model_l
         or len(dev.get("l3_interfaces", []) or []) >= 5
         or len(dev.get("routes", []) or []) >= 10
     )
+
+    def _scale_access_count(ports_needed: int, per_switch: int = 48) -> int:
+        return max(1, (ports_needed + per_switch - 1) // per_switch)
+
+    def _scale_stack_units() -> int:
+        return stack_members if stack_members > 1 else _scale_access_count(total_ports, per_switch=56)
 
     if tv == "cisco":
         if dtype == "firewall":
@@ -5767,7 +5866,16 @@ def _recommend_replacement_sku(dev: dict, total_ports: int, poe_budget_w: float,
         if dtype == "ap":
             return "CW9164I"
         if is_core:
+            if is_modular_chassis and total_ports > 56:
+                copper_est = max(active_ports - optics_cnt, total_ports - max(optics_cnt, 8))
+                n_acc = max(2, _scale_access_count(copper_est))
+                acc_sku = "C9300-48P" if has_poe else "C9300-48T"
+                return f"1x C9500-48Y4C + {n_acc}x {acc_sku}"
             return "C9500-48Y4C" if not has_poe else "C9300-48P"
+        if stack_members > 1 or total_ports > 56:
+            n_units = _scale_stack_units()
+            base = "C9200L-48P-4X" if has_poe else "C9200L-48T-4X"
+            return f"{n_units}x {base}"
         if total_ports <= 28:
             return "C9200L-24P-4X" if has_poe else "C9200L-24T-4X"
         return "C9200L-48P-4X" if has_poe else "C9200L-48T-4X"
@@ -5777,6 +5885,10 @@ def _recommend_replacement_sku(dev: dict, total_ports: int, poe_budget_w: float,
             return "C-360"
         if is_core:
             return "DCS-7050SX3-48YC8"
+        if stack_members > 1 or total_ports > 56:
+            n_units = _scale_stack_units()
+            base = "CCS-720XP-48ZC2" if has_poe else "CCS-720XP-48Y6"
+            return f"{n_units}x {base}"
         if total_ports <= 28:
             return "CCS-720XP-24ZY4" if has_poe else "CCS-720XP-24Y6"
         return "CCS-720XP-48ZC2" if has_poe else "CCS-720XP-48Y6"
@@ -5786,6 +5898,10 @@ def _recommend_replacement_sku(dev: dict, total_ports: int, poe_budget_w: float,
             return "AP-635"
         if is_core:
             return "Aruba CX 6300M 48G PoE+" if has_poe else "Aruba CX 8325-48Y8C"
+        if stack_members > 1 or total_ports > 56:
+            n_units = _scale_stack_units()
+            base = "Aruba CX 6200F 48G PoE+" if has_poe else "Aruba CX 6200F 48G"
+            return f"{n_units}x {base}"
         if total_ports <= 28:
             return "Aruba CX 6200F 24G PoE+" if has_poe else "Aruba CX 6200F 24G"
         return "Aruba CX 6200F 48G PoE+" if has_poe else "Aruba CX 6200F 48G"
@@ -5795,6 +5911,10 @@ def _recommend_replacement_sku(dev: dict, total_ports: int, poe_budget_w: float,
             return "FortiGate-100F" if total_ports <= 16 else "FortiGate-200F"
         if dtype == "ap":
             return "FortiAP-231G"
+        if stack_members > 1 or total_ports > 56:
+            n_units = _scale_stack_units()
+            base = "FortiSwitch-148F-FPOE" if has_poe else "FortiSwitch-148F"
+            return f"{n_units}x {base}"
         if total_ports <= 28:
             return "FortiSwitch-124F-FPOE" if has_poe else "FortiSwitch-124F"
         return "FortiSwitch-148F-FPOE" if has_poe else "FortiSwitch-148F"
@@ -5806,6 +5926,10 @@ def _recommend_replacement_sku(dev: dict, total_ports: int, poe_budget_w: float,
             return "MR46"
         if is_core:
             return "MS425-32"
+        if stack_members > 1 or total_ports > 56:
+            n_units = _scale_stack_units()
+            base = "MS225-48LP" if has_poe else "MS225-48"
+            return f"{n_units}x {base}"
         if total_ports <= 28:
             return "MS225-24P" if has_poe else "MS225-24"
         return "MS225-48LP" if has_poe else "MS225-48"
@@ -5818,9 +5942,25 @@ def _recommend_replacement_sku(dev: dict, total_ports: int, poe_budget_w: float,
     if dtype == "ap":
         return "AP45"
     if is_core:
-        if "ex4600" in model_l or (not has_poe and len(dev.get("optics", []) or []) >= 8):
+        if "ex4600" in model_l or (not has_poe and optics_cnt >= 8):
             return "EX4600-40F"
+        if is_modular_chassis and total_ports > 56:
+            copper_est = max(active_ports - optics_cnt, total_ports - max(optics_cnt, 8))
+            n_acc = max(2, _scale_access_count(copper_est))
+            acc_sku = "EX4100-48MP" if has_poe else "EX4100-48T"
+            return f"1x EX4400-24X + {n_acc}x {acc_sku}" if optics_cnt >= 4 else f"{n_acc}x {acc_sku}"
         return "EX4400-48P" if has_poe else "EX4650-48Y"
+    if "ex4100" in model_l:
+        size = "24" if ("24" in model_l or (stack_members == 1 and total_ports <= 32)) else "48"
+        base_4100 = f"EX4100-{size}MP" if "mp" in model_l else (f"EX4100-{size}P" if has_poe else f"EX4100-{size}T")
+        if stack_members > 1 or total_ports > 56:
+            n_units = _scale_stack_units()
+            return f"{n_units}x {base_4100}"
+        return base_4100
+    if stack_members > 1 or total_ports > 56:
+        n_units = _scale_stack_units()
+        base = "EX3400-48P" if has_poe else "EX3400-48T"
+        return f"{n_units}x {base}"
     if total_ports <= 12:
         return "EX2300-C-12P" if has_poe else "EX2300-C-12T"
     if total_ports <= 28:
@@ -5855,9 +5995,7 @@ def generate_bom_hardware_sizing(devices, output_path="bom_hardware_sizing.csv",
             writer = csv.DictWriter(f, fieldnames=fields)
             writer.writeheader()
             for ip, dev in infra_devices.items():
-                ints_detail = dev.get("interfaces_detail", {}) or {}
-                total_ports = len(ints_detail)
-                active_ports = sum(1 for d in ints_detail.values() if str(d.get("status", "")).lower() == "up")
+                total_ports, active_ports, _detected_ports, stack_members = _resolve_physical_port_counts(dev)
                 poe = dev.get("poe", {}) or {}
                 tot_w = float(poe.get("total_power_watts", 0.0) or 0.0)
                 used_w = float(poe.get("used_power_watts", 0.0) or 0.0)
@@ -5870,7 +6008,14 @@ def generate_bom_hardware_sizing(devices, output_path="bom_hardware_sizing.csv",
                     otype = str(opt.get("type") or opt.get("part_number") or "SFP").strip()
                     opt_counts[otype] = opt_counts.get(otype, 0) + 1
                 opt_str = "; ".join(f"{k}:{v}" for k, v in sorted(opt_counts.items())) or "None"
-                rec_sku = _recommend_replacement_sku(dev, total_ports, tot_w, target_vendor=target_vendor)
+                rec_sku = _recommend_replacement_sku(
+                    dev,
+                    total_ports,
+                    tot_w,
+                    target_vendor=target_vendor,
+                    active_ports=active_ports,
+                    stack_members=stack_members,
+                )
                 writer.writerow(
                     _sanitize_csv_row(
                         {

@@ -367,24 +367,79 @@ COMMON_OUIS = {
     "94:B4:0F": "Aruba/HPE",
     "A0:D3:C1": "Aruba/HPE",
     "C8:CB:B8": "Aruba/HPE",
+    # Hewlett Packard Enterprise (spans ProCurve/AOS-S, AOS-CX, and iLO -> detector cascades to Tier 2 banner)
+    "00:1F:FE": "Hewlett Packard Enterprise",
+    "14:58:D0": "Hewlett Packard Enterprise",
+    "2C:59:E5": "Hewlett Packard Enterprise",
+    "40:A8:F0": "Hewlett Packard Enterprise",
+    "78:E3:B5": "Hewlett Packard Enterprise",
+    "88:51:FB": "Hewlett Packard Enterprise",
+    "9C:DC:71": "Hewlett Packard Enterprise",
+    "E0:07:1B": "Hewlett Packard Enterprise",
+    "F0:92:1C": "Hewlett Packard Enterprise",
+    "FC:15:B4": "Hewlett Packard Enterprise",
     # Juniper Networks
     "00:05:85": "Juniper Networks",
     "00:10:DB": "Juniper Networks",
     "00:12:1E": "Juniper Networks",
     "00:14:F6": "Juniper Networks",
+    "00:17:CB": "Juniper Networks",
     "00:19:E2": "Juniper Networks",
+    "00:1B:C0": "Juniper Networks",
+    "00:1D:B5": "Juniper Networks",
     "00:1F:12": "Juniper Networks",
     "00:21:59": "Juniper Networks",
+    "00:22:83": "Juniper Networks",
+    "00:23:9C": "Juniper Networks",
     "00:24:DC": "Juniper Networks",
     "00:26:88": "Juniper Networks",
+    "20:D8:0B": "Juniper Networks",
+    "28:8A:1C": "Juniper Networks",
+    "2C:21:72": "Juniper Networks",
     "2C:6B:F5": "Juniper Networks",
+    "30:7C:5E": "Juniper Networks",
+    "38:6D:ED": "Juniper Networks",
     "3C:61:04": "Juniper Networks",
+    "3C:8A:B0": "Juniper Networks",
     "3C:94:D5": "Juniper Networks",
+    "40:71:83": "Juniper Networks",
+    "40:B4:F0": "Juniper Networks",
     "44:AA:50": "Juniper Networks",
+    "44:F4:77": "Juniper Networks",
+    "4C:96:14": "Juniper Networks",
+    "50:C5:8D": "Juniper Networks",
+    "54:1E:56": "Juniper Networks",
+    "54:4B:8C": "Juniper Networks",
     "54:E0:32": "Juniper Networks",
+    "5C:45:27": "Juniper Networks",
+    "5C:5E:AB": "Juniper Networks",
+    "64:64:9B": "Juniper Networks",
+    "64:87:88": "Juniper Networks",
+    "78:19:F7": "Juniper Networks",
+    "78:FE:3D": "Juniper Networks",
     "80:71:1D": "Juniper Networks",
+    "80:71:1F": "Juniper Networks",
+    "80:AC:AC": "Juniper Networks",
     "84:18:88": "Juniper Networks",
+    "84:B5:9C": "Juniper Networks",
+    "88:A2:5E": "Juniper Networks",
+    "88:E0:F3": "Juniper Networks",
+    "9C:CC:83": "Juniper Networks",
+    "A8:D0:E5": "Juniper Networks",
+    "AC:4B:C8": "Juniper Networks",
+    "B0:A8:6E": "Juniper Networks",
+    "B0:C6:9A": "Juniper Networks",
+    "C0:03:80": "Juniper Networks",
+    "CC:E1:7F": "Juniper Networks",
     "D4:04:CD": "Juniper Networks",
+    "D4:04:FF": "Juniper Networks",
+    "DC:38:E1": "Juniper Networks",
+    "E4:5D:37": "Juniper Networks",
+    "EC:13:DB": "Juniper Networks",
+    "EC:3E:F7": "Juniper Networks",
+    "F0:1C:2D": "Juniper Networks",
+    "F4:B5:2F": "Juniper Networks",
+    "F8:C0:01": "Juniper Networks",
     "FC:33:42": "Juniper Networks",
     # Ruckus Wireless / Brocade / CommScope
     "00:13:92": "Ruckus Wireless",
@@ -534,10 +589,11 @@ HYPERVISOR_OUI_PREFIXES: frozenset[str] = frozenset(
     }
 )
 
-# Optional local IEEE OUI database file path
-OUI_FILE = "oui.txt"
+# Resolve default local OUI database and cache paths relative to this module (safe from any CWD)
+_MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
+OUI_FILE = os.path.join(_MODULE_DIR, "oui.txt")
 # Persistent cache for opt-in online OUI lookups so each unseen OUI is queried at most once
-OUI_CACHE_FILE = "oui_cache.json"
+OUI_CACHE_FILE = os.path.join(_MODULE_DIR, "oui_cache.json")
 _oui_cache_lock = threading.Lock()
 _oui_file_lock = threading.Lock()
 _online_oui_cache: dict[str, str] = {}

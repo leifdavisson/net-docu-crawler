@@ -1038,8 +1038,10 @@ class HPProCurveDriver(BaseDriver):
                 poe["used_power_watts"] = float(m_chassis.group(2))
                 poe["available_power_watts"] = float(m_chassis.group(3))
             else:
-                m_tot = re.search(r"Total Available Power\s*:\s*([\d.]+)\s*W", pre_module, re.IGNORECASE)
-                m_used = re.search(r"Total Power Drawn\s*:\s*([\d.]+)\s*W", pre_module, re.IGNORECASE)
+                m_tot = re.search(r"Total\s+Available\s+Power\s*:\s*([\d.]+)\s*W", pre_module, re.IGNORECASE)
+                m_used = re.search(
+                    r"Total\s+(?:Power\s+Drawn|Used\s+Power)\s*:\s*([\d.]+)\s*W", pre_module, re.IGNORECASE
+                )
                 if m_tot:
                     poe["poe_supported"] = True
                     poe["total_power_watts"] = float(m_tot.group(1))
@@ -1129,7 +1131,9 @@ class HPProCurveDriver(BaseDriver):
                     raw_sys_poe = conn.send_command("show power-over-ethernet")
                     if isinstance(raw_sys_poe, str) and raw_sys_poe.strip() and not _is_procurve_cli_error(raw_sys_poe):
                         m_tot = re.search(r"Total\s+Available\s+Power\s*:\s*([\d.]+)\s*W", raw_sys_poe, re.IGNORECASE)
-                        m_used = re.search(r"Total\s+Power\s+Drawn\s*:\s*([\d.]+)\s*W", raw_sys_poe, re.IGNORECASE)
+                        m_used = re.search(
+                            r"Total\s+(?:Power\s+Drawn|Used\s+Power)\s*:\s*([\d.]+)\s*W", raw_sys_poe, re.IGNORECASE
+                        )
                         m_ch2 = re.search(
                             r"Available:\s*([\d.]+)\s*W\s+Used:\s*([\d.]+)\s*W\s+Remaining:\s*([\d.]+)\s*W",
                             raw_sys_poe,
@@ -1162,10 +1166,16 @@ class HPProCurveDriver(BaseDriver):
             poe["allocated_power_watts"] = round(alloc_total, 2)
             if capable_cnt > 0:
                 poe["poe_supported"] = True
+            if delivering_cnt > 0 and poe["used_power_watts"] == 0.0:
+                summed_draw = round(sum(p.get("draw_watts", 0.0) for p in poe["ports"].values()), 2)
+                if summed_draw > 0.0:
+                    poe["used_power_watts"] = summed_draw
+                    if poe["total_power_watts"] > 0.0:
+                        poe["available_power_watts"] = max(
+                            0.0, round(poe["total_power_watts"] - poe["used_power_watts"], 2)
+                        )
             if poe["total_power_watts"] == 0.0 and delivering_cnt > 0:
                 poe["budget_unreported"] = True
-                if poe["used_power_watts"] == 0.0:
-                    poe["used_power_watts"] = round(sum(p.get("draw_watts", 0.0) for p in poe["ports"].values()), 2)
         except Exception as exc:
             logger.warning("[%s] HP ProCurve show power-over-ethernet brief failed: %s", self.ip, exc)
         return poe

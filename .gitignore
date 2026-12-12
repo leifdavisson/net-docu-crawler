@@ -11,6 +11,9 @@ venv/
 .venv/
 
 # Credentials, live network deliverables, & local OUI / lab artifacts
+.env
+.env.*
+!.env.example
 credentials.json
 *.json
 !credentials.example.json

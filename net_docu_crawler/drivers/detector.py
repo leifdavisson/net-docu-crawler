@@ -333,23 +333,59 @@ def _build_unverified_probe_tls_context() -> ssl.SSLContext:
     return ctx
 
 
-def _extract_peer_cert_cn(tls_sock: ssl.SSLSocket, ip: str, port: int) -> str:
-    """Extracts the X.509 Subject CommonName from an unverified appliance TLS handshake."""
+def _extract_peer_cert_metadata(tls_sock: ssl.SSLSocket, ip: str, port: int) -> dict[str, str]:
+    """
+    Extracts X.509 Subject CommonName (`cert_cn`), Subject Organization/OU (`cert_org`),
+    and Issuer Organization/CN (`cert_issuer`) from an unverified appliance TLS handshake.
+    """
+    meta = {"cert_cn": "", "cert_org": "", "cert_issuer": ""}
     try:
         der_cert = tls_sock.getpeercert(binary_form=True)
         if not der_cert:
-            return ""
+            return meta
         from cryptography import x509
 
         cert = x509.load_der_x509_certificate(der_cert)
         cn_attrs = cert.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)
         if cn_attrs:
-            cert_cn = str(cn_attrs[0].value).strip()
-            logger.debug("Extracted unverified TLS peer certificate CN=%r from %s:%d", cert_cn, ip, port)
-            return cert_cn
-    except (ssl.SSLError, ValueError, OSError) as exc:
+            meta["cert_cn"] = str(cn_attrs[0].value).strip()[:160]
+
+        org_parts: list[str] = []
+        for oid in (x509.NameOID.ORGANIZATION_NAME, x509.NameOID.ORGANIZATIONAL_UNIT_NAME):
+            for attr in cert.subject.get_attributes_for_oid(oid):
+                val = str(attr.value).strip()
+                if val and val not in org_parts:
+                    org_parts.append(val)
+        if org_parts:
+            meta["cert_org"] = " / ".join(org_parts)[:160]
+
+        issuer_parts: list[str] = []
+        for oid in (x509.NameOID.ORGANIZATION_NAME, x509.NameOID.COMMON_NAME):
+            for attr in cert.issuer.get_attributes_for_oid(oid):
+                val = str(attr.value).strip()
+                if val and val not in issuer_parts:
+                    issuer_parts.append(val)
+        issuer_str = " / ".join(issuer_parts)[:160]
+        if issuer_str and issuer_str != meta["cert_cn"]:
+            meta["cert_issuer"] = issuer_str
+
+        if meta["cert_cn"] or meta["cert_org"] or meta["cert_issuer"]:
+            logger.debug(
+                "Extracted unverified TLS peer certificate CN=%r O=%r Issuer=%r from %s:%d",
+                meta["cert_cn"],
+                meta["cert_org"],
+                meta["cert_issuer"],
+                ip,
+                port,
+            )
+    except (ImportError, ssl.SSLError, ValueError, OSError) as exc:
         logger.debug("Failed parsing X.509 peer certificate on %s:%d: %s", ip, port, exc)
-    return ""
+    return meta
+
+
+def _extract_peer_cert_cn(tls_sock: ssl.SSLSocket, ip: str, port: int) -> str:
+    """Extracts the X.509 Subject CommonName from an unverified appliance TLS handshake."""
+    return _extract_peer_cert_metadata(tls_sock, ip, port)["cert_cn"]
 
 
 def probe_http_fingerprint(
@@ -375,6 +411,8 @@ def probe_http_fingerprint(
         server_hdr = ""
         title = ""
         cert_cn = ""
+        cert_org = ""
+        cert_issuer = ""
         raw_sock = socket.socket(family, socket.SOCK_STREAM)
         conn_sock: socket.socket = raw_sock
         try:
@@ -385,7 +423,10 @@ def probe_http_fingerprint(
                 ctx = _build_unverified_probe_tls_context()
                 tls_sock = ctx.wrap_socket(raw_sock, server_hostname=host_clean)
                 conn_sock = tls_sock
-                cert_cn = _extract_peer_cert_cn(tls_sock, ip, port)
+                cert_meta = _extract_peer_cert_metadata(tls_sock, ip, port)
+                cert_cn = cert_meta["cert_cn"]
+                cert_org = cert_meta["cert_org"]
+                cert_issuer = cert_meta["cert_issuer"]
             req = f"GET / HTTP/1.0\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n".encode("ascii", errors="ignore")
             conn_sock.sendall(req)
             chunks = []
@@ -412,13 +453,18 @@ def probe_http_fingerprint(
             m_title = re.search(r"<title[^>]*>([^<]+)</title>", resp_text, re.IGNORECASE | re.DOTALL)
             if m_title:
                 title = " ".join(m_title.group(1).split())[:80]
-            return {
+            fp = {
                 "port": port,
                 "scheme": scheme,
                 "server": server_hdr,
                 "title": title,
                 "cert_cn": cert_cn,
             }
+            if cert_org:
+                fp["cert_org"] = cert_org
+            if cert_issuer:
+                fp["cert_issuer"] = cert_issuer
+            return fp
         except (OSError, ssl.SSLError, ValueError, OverflowError) as exc:
             logger.debug("HTTP/HTTPS fingerprint probe failed on %s:%d: %s", ip, port, exc)
         finally:
@@ -439,7 +485,9 @@ def infer_vendor_from_http(fp: dict | None) -> str:
     title = str(fp.get("title", "")).lower()
     server = str(fp.get("server", "")).lower()
     cert_cn = str(fp.get("cert_cn", "")).lower()
-    combined = f"{title} {server} {cert_cn}"
+    cert_org = str(fp.get("cert_org", "")).lower()
+    cert_issuer = str(fp.get("cert_issuer", "")).lower()
+    combined = f"{title} {server} {cert_cn} {cert_org} {cert_issuer}"
 
     if any(k in combined for k in ("fortinet", "fortigate", "fortios")) or re.search(
         r"\b(?:fg|fgt)\d+[a-z0-9-]*\b", cert_cn

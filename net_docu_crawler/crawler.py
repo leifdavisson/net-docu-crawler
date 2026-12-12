@@ -1156,6 +1156,7 @@ def _identify_port_vendor(
     http_probed: bool,
     cached_http_fp: dict | None,
     log_file: str,
+    neighbor_vendor_hint: str = "",
 ) -> tuple[str, str, tuple[str, str] | None, bool, dict | None]:
     """Identify vendor or non-network appliance for an open `(port, transport)` target."""
     vendor_cand, banner = detect_vendor_range(
@@ -1199,6 +1200,11 @@ def _identify_port_vendor(
                     f"Target {ip}:{port} ({transport}) -> non-network appliance ({app_class[1]}, ports={app_ports}); skipping SSH/Telnet login.",
                 )
                 return "unsupported_appliance", banner, app_class, http_probed, cached_http_fp
+    if vendor_cand == "unknown" and neighbor_vendor_hint:
+        nbr_canon = _normalize_vendor_tag(neighbor_vendor_hint)
+        if nbr_canon:
+            vendor_cand = nbr_canon
+            _log_event(log_file, f"Target {ip}:{port} ({transport}) -> LLDP/CDP neighbor hint resolved vendor={vendor_cand}")
     if vendor_cand == "unknown" and last_vendor in VENDOR_DRIVER_MAP:
         vendor_cand = last_vendor
     return vendor_cand, banner, None, http_probed, cached_http_fp
@@ -1214,6 +1220,7 @@ def crawl_target_with_ports(
     mac: str = "",
     http_fingerprint: bool = True,
     vendor_hint: str = "",
+    neighbor_vendor_hint: str = "",
     try_all_creds: bool = False,
     netconf: bool = False,
     netconf_port: int = 830,
@@ -1248,6 +1255,7 @@ def crawl_target_with_ports(
             http_probed,
             cached_http_fp,
             log_file,
+            neighbor_vendor_hint=neighbor_vendor_hint,
         )
         last_vendor, last_banner, last_port, last_transport = vendor_cand, banner, port, transport
         if vendor_cand == "unsupported_appliance":
@@ -1529,6 +1537,67 @@ def extract_neighbor_ips(
     return discovered
 
 
+def _infer_vendor_from_neighbor_record(nbr: dict) -> str:
+    """Infer a canonical driver vendor tag from an LLDP/CDP neighbor record (`platform`, `remote_port`)."""
+    plat = str(nbr.get("platform") or "").lower()
+    rport = str(nbr.get("remote_port") or "").strip().lower()
+    if any(k in plat for k in ("juniper", "junos", "ex2300", "ex3400", "ex4100", "ex4400", "ex4600", "qfx", "srx")):
+        return "juniper"
+    if "aruba" in plat and not any(k in plat for k in ("arubaos-s", "instant")):
+        return "aruba"
+    if any(k in plat for k in ("procurve", "hewlett packard", "hpn supply", "arubaos-s")) and not any(
+        k in plat for k in ("proliant", "ilo", "server")
+    ):
+        return "hpprocurve"
+    if "arista" in plat or re.search(r"\beos\b", plat):
+        return "arista"
+    if "fortigate" in plat or "fortios" in plat:
+        return "fortinet"
+    if "palo alto" in plat or "pan-os" in plat:
+        return "paloalto"
+    if "mikrotik" in plat or "routeros" in plat:
+        return "mikrotik"
+    if "cisco" in plat and "meraki" not in plat:
+        return "cisco"
+    if re.match(r"^(?:ge|mge|xe|et)-\d+/\d+/\d+", rport):
+        return "juniper"
+    return ""
+
+
+_NON_INFRA_NEIGHBOR_TYPES: frozenset[str] = frozenset(
+    {"ap", "phone", "camera", "endpoint", "printer", "display", "av_control", "ups", "nas", "iot", "server"}
+)
+
+
+def extract_neighbor_vendor_hints(
+    devices: list[dict],
+    registry: DeviceRegistry | None = None,
+) -> dict[str, str]:
+    """Map discovered LLDP/CDP neighbor management IPs to inferred canonical vendor hints."""
+    hints: dict[str, str] = {}
+    for dev in devices:
+        if dev.get("status", "success") != "success":
+            continue
+        for nbr in dev.get("neighbors", []):
+            if str(nbr.get("device_type", "")).lower() in _NON_INFRA_NEIGHBOR_TYPES:
+                continue
+            cand_ip = str(nbr.get("remote_ip", "")).strip()
+            if not cand_ip and registry is not None:
+                cand_ip = (
+                    registry.resolve_neighbor_ip(
+                        neighbor_mac=nbr.get("remote_mac", ""),
+                        neighbor_name=nbr.get("remote_device", ""),
+                    )
+                    or ""
+                )
+            if not cand_ip or cand_ip in hints:
+                continue
+            vendor = _infer_vendor_from_neighbor_record(nbr)
+            if vendor:
+                hints[cand_ip] = vendor
+    return hints
+
+
 def compute_organized_output_dir(
     targets: list[str],
     base_dir: str = "deliverables",
@@ -1763,6 +1832,7 @@ def _crawl_target_batch(
     logs_dir: str,
     crawler_log: str,
     phase: str = "crawl",
+    neighbor_vendor_hints: dict[str, str] | None = None,
 ) -> None:
     """Pre-scan a batch of target IPs for open management ports and crawl reachable devices concurrently."""
     if not batch_ips:
@@ -1828,6 +1898,7 @@ def _crawl_target_batch(
                     mac=registry.get_arp_mac(ip),
                     http_fingerprint=cfg.http_fingerprint,
                     vendor_hint=cfg.vendor_hint,
+                    neighbor_vendor_hint=(neighbor_vendor_hints or {}).get(ip, ""),
                     try_all_creds=cfg.try_all_creds,
                     netconf=cfg.netconf,
                     netconf_port=cfg.netconf_port,
@@ -1889,8 +1960,19 @@ def _discover_neighbor_and_subnet_hops(
                 break
             print(f"[+] Neighbor Hop {hop}: queuing {len(nbr_ips)} CDP/LLDP neighbor IP(s): {nbr_ips}")
             _log_event(crawler_log, f"Neighbor Hop {hop} queuing IPs: {nbr_ips}")
+            nbr_hints = extract_neighbor_vendor_hints(raw_devices, registry=registry)
             _crawl_target_batch(
-                nbr_ips, {}, cfg, credentials, registry, raw_devices, scanned_ip_set, logs_dir, crawler_log, phase="hop"
+                nbr_ips,
+                {},
+                cfg,
+                credentials,
+                registry,
+                raw_devices,
+                scanned_ip_set,
+                logs_dir,
+                crawler_log,
+                phase="hop",
+                neighbor_vendor_hints=nbr_hints,
             )
 
     if (cfg.follow_subnets or cfg.follow_arp_only) and cfg.max_hops > 0:
@@ -2545,6 +2627,7 @@ def _update_latest_run_pointer(run_output_dir: str) -> None:
                     ["cmd", "/c", "mklink", "/J", os.path.abspath(latest_link), os.path.abspath(run_output_dir)],
                     check=True,
                     capture_output=True,
+                    timeout=5,
                 )
                 print(f"[+] Updated junction: {latest_link} -> {os.path.basename(run_output_dir)}")
                 junction_created = True

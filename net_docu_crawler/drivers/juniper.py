@@ -218,6 +218,52 @@ def _is_junos_internal_interface(name: str) -> bool:
     return base.startswith(JUNOS_INTERNAL_INTERFACES)
 
 
+def _sum_junos_pic_ports(pic_desc: str) -> int:
+    """Sum physical port counts encoded as `<N>x<speed|media>` in Junos PIC descriptions (e.g., `24x10G-4x40G`, `4x SFP+`)."""
+    if not pic_desc:
+        return 0
+    return sum(
+        int(m)
+        for m in re.findall(r"(?<!\d)(\d+)x\s*(?=\d|sfp|qsfp|base|ge|xe|et)", pic_desc, re.IGNORECASE)
+    )
+
+
+def _parse_junos_chassis_port_capacity_json(chassis: dict) -> tuple[int, int]:
+    """Return `(total_physical_ports, fpc_stack_members)` from Junos `show chassis hardware | display json`."""
+    if not isinstance(chassis, dict):
+        return 0, 0
+    total_ports = 0
+    fpc_count = 0
+    for mod in _junos_list(chassis, "chassis-module"):
+        if not isinstance(mod, dict):
+            continue
+        mname = _junos_data(mod, "name").strip()
+        if not re.match(r"^FPC\s+\d+\b", mname, re.IGNORECASE):
+            continue
+        fpc_count += 1
+        for sub in _junos_list(mod, "chassis-sub-module"):
+            if not isinstance(sub, dict):
+                continue
+            sname = _junos_data(sub, "name").strip()
+            if re.match(r"^PIC\s+\d+\b", sname, re.IGNORECASE):
+                total_ports += _sum_junos_pic_ports(_junos_data(sub, "description"))
+    return total_ports, fpc_count
+
+
+def _parse_junos_chassis_port_capacity_text(raw_hw: str) -> tuple[int, int]:
+    """Return `(total_physical_ports, fpc_stack_members)` from text `show chassis hardware` output."""
+    if not raw_hw:
+        return 0, 0
+    total_ports = 0
+    fpc_count = 0
+    for line in raw_hw.splitlines():
+        if re.match(r"^\s*FPC\s+\d+\b", line, re.IGNORECASE):
+            fpc_count += 1
+        elif re.match(r"^\s*PIC\s+\d+\b", line, re.IGNORECASE):
+            total_ports += _sum_junos_pic_ports(line)
+    return total_ports, fpc_count
+
+
 class JuniperDriver(BaseDriver):
     vendor_name = "Juniper Networks"
     device_persona = "switch"
@@ -252,7 +298,7 @@ class JuniperDriver(BaseDriver):
         return raw_hw
 
     def get_version(self, conn) -> dict:
-        info = {
+        info: dict[str, str | int] = {
             "hostname": "",
             "model": "Juniper Device",
             "serial": "Unknown",
@@ -276,8 +322,8 @@ class JuniperDriver(BaseDriver):
                 sw_info = _junos_first(data, "software-information")
 
             info["hostname"] = _junos_data(sw_info, "host-name")
-            info["firmware"] = _junos_data(sw_info, "junos-version", info["firmware"])
-            info["model"] = _junos_data(sw_info, "product-model", info["model"])
+            info["firmware"] = _junos_data(sw_info, "junos-version", str(info["firmware"]))
+            info["model"] = _junos_data(sw_info, "product-model", str(info["model"]))
         except Exception as exc:
             logger.warning("[%s] Junos show version | display json failed, falling back to text: %s", self.ip, exc)
             try:
@@ -298,7 +344,7 @@ class JuniperDriver(BaseDriver):
             except Exception as txt_exc:
                 logger.warning("[%s] Junos show version text fallback failed: %s", self.ip, txt_exc)
 
-        model_low = info["model"].lower()
+        model_low = str(info["model"]).lower()
         if "srx" in model_low:
             info["device_persona"] = "firewall"
             info["device_type"] = "firewall"
@@ -320,6 +366,11 @@ class JuniperDriver(BaseDriver):
                 info["serial"] = sn
             if desc and info["model"] == "Juniper Device":
                 info["model"] = desc
+            cap_ports, fpc_cnt = _parse_junos_chassis_port_capacity_json(chassis)
+            if cap_ports > 0:
+                info["chassis_physical_ports"] = cap_ports
+            if fpc_cnt > 0:
+                info["stack_members"] = fpc_cnt
         except Exception as exc:
             logger.warning(
                 "[%s] Junos show chassis hardware | display json failed, falling back to text: %s", self.ip, exc
@@ -329,6 +380,11 @@ class JuniperDriver(BaseDriver):
                 m_sn = re.search(r"Chassis\s+(\S+)", raw_hw or "")
                 if m_sn:
                     info["serial"] = m_sn.group(1)
+                cap_ports, fpc_cnt = _parse_junos_chassis_port_capacity_text(raw_hw or "")
+                if cap_ports > 0:
+                    info["chassis_physical_ports"] = cap_ports
+                if fpc_cnt > 0:
+                    info["stack_members"] = fpc_cnt
             except Exception as txt_exc:
                 logger.warning("[%s] Junos show chassis hardware text fallback failed: %s", self.ip, txt_exc)
 
@@ -346,7 +402,7 @@ class JuniperDriver(BaseDriver):
             if prompt:
                 info["hostname"] = prompt.split("@")[-1].replace(">", "").replace("#", "").strip()
 
-        self._model = info.get("model", "")
+        self._model = str(info.get("model", ""))
         return info
 
     def get_interfaces(self, conn) -> tuple[list, dict]:
