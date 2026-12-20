@@ -1,0 +1,27 @@
+# Net-Docu-Crawler
+
+> Zero-blast-radius, vendor-neutral Python SSH network discovery, trunk VLAN mismatch auditor (`TRK-001`–`TRK-007`), and L2/L3 topology engine exporting native Microsoft Visio (`.vsdx`), Mermaid diagrams, hardware sizing BOMs, NetBox 4.x sync, and Containerlab digital twins across 13 NOS platforms (`AGPL-3.0-or-later`).
+
+Net-Docu-Crawler connects to brownfield network infrastructure using strictly read-only operational CLI commands (Netmiko + Paramiko `exec_command`) with AAA anti-lockout safety and legacy-to-modern SSH KEX fallback—requiring zero cloud collectors, zero persistent daemons, and zero mandatory SNMP agents.
+
+## Quickstart & CLI
+
+- Install: `python3 -m venv .venv && source .venv/bin/activate && pip install -e .`
+- Crawl subnet & organize deliverables: `python3 net_crawler.py --targets 192.0.2.0/24 --follow-subnets --organize`
+- Export NetBox / Containerlab / Ansible / Oxidized bundles: `python3 net_crawler.py --from-dataset deliverables/<run>/net_docu_crawler_dataset.json --export-all-peers`
+- Push directly to NetBox 4.x REST API: `NETBOX_URL=https://netbox.example.org NETBOX_TOKEN=<token> python3 net_crawler.py --from-dataset deliverables/<run>/net_docu_crawler_dataset.json --push-netbox`
+
+## Documentation
+
+- [Project Homepage (Spindle in the IDF)](https://leifdavisson.github.io/net-docu-crawler/): Supported NOS matrix, deliverable overview, and quickstart.
+- [GitHub Repository & README](https://github.com/leifdavisson/net-docu-crawler/blob/main/README.md): Complete driver table, CLI usage, and deliverable index.
+- [30+ Product Comparison (docs/comparison.md)](https://github.com/leifdavisson/net-docu-crawler/blob/main/docs/comparison.md): Detailed comparison against Auvik, SolarWinds NTM, IP Fabric, Netdisco, LibreNMS, NetBox, and open-source port mappers.
+- [Driver Command Reference (docs/drivers/overview.md)](https://github.com/leifdavisson/net-docu-crawler/blob/main/docs/drivers/overview.md): Exact read-only commands, 3-stage SSH KEX ladder, and excluded platform policies.
+- [Junior Operator Playbook (docs/junior_operator_playbook.md)](https://github.com/leifdavisson/net-docu-crawler/blob/main/docs/junior_operator_playbook.md): Step-by-step field walkthrough for technicians.
+- [Manual Page net-crawler(1)](https://github.com/leifdavisson/net-docu-crawler/blob/main/docs/man/net-crawler.1.md): Full CLI flag reference.
+- [Funding & Sponsorship (FUNDING.md)](https://github.com/leifdavisson/net-docu-crawler/blob/main/FUNDING.md): Fuel physical switch testbeds on [Ko-fi](https://ko-fi.com/leifdavisson).
+
+## Optional
+
+- [Full Technical Digest (llms-full.txt)](https://leifdavisson.github.io/net-docu-crawler/llms-full.txt): All 13 NOS drivers, 4-tier identification cascade, trunk audit rule codes, L3 routing checks, and deliverable directory layout.
+- [Follow Your Technolust Lab Hub](https://leifdavisson.github.io/): Sister open-source security and network tools by Leif Davisson.

@@ -1,0 +1,39 @@
+# Net-Docu-Crawler — Full Technical Reference (`llms-full.txt`)
+
+> License: GNU AGPLv3 (`AGPL-3.0-or-later`, `https://www.gnu.org/licenses/agpl-3.0.html`) | Repository: `https://github.com/leifdavisson/net-docu-crawler` | Homepage: `https://leifdavisson.github.io/net-docu-crawler/` | Sponsor: `https://ko-fi.com/leifdavisson`
+
+## 1. Core Architectural Guarantees
+
+- **Zero Blast Radius (Read-Only)**: Never issues configuration-mode or state-mutating commands. Fortinet uses `ReadOnlyFortinetSSH`; OPNsense uses non-interactive Paramiko `exec_command` channels to avoid interactive console menu traps.
+- **4-Tier Pre-Identification Cascade**:
+  1. Offline ARP OUI resolution (`oui_lookup.py`) — automatically bypasses hypervisor virtual NIC OUIs (`BC:24:11` Proxmox VE, `52:54:00` QEMU/KVM, VMware, VirtualBox, Hyper-V, Xen) so virtual routers/firewalls classify via SSH banner/prompt.
+  2. Pre-auth TCP/22 (or custom `--ssh-ports`) SSH banner inspection.
+  3. Post-auth prompt fingerprinting.
+  4. Read-only version probe.
+- **3-Stage SSH Compatibility Ladder (`net_docu_crawler/ssh_compat.py`)**: Tries modern hardened KEX (`curve25519-sha256`, `diffie-hellman-group18-sha512`) first, falling back gracefully across legacy `ssh-dss` and `ssh-rsa` SHA-1 (`disable_sha2_fix`) for brownfield switches.
+- **AAA Anti-Lockout Safety**: Orders candidate credentials by detected vendor/OS prior to authentication and aborts unreachable sockets immediately.
+
+## 2. 13 Supported Network Operating System Drivers
+
+1. `CiscoDriver`: Cisco IOS / IOS-XE / NX-OS (`cisco_ios`)
+2. `CiscoXRDriver`: Cisco IOS-XR (`cisco_xr`, optional `.[xr]` NETCONF/gNMI)
+3. `CiscoSMBDriver`: Cisco Small Business SG250/SG300/SG350/CBS350 (`cisco_s300`)
+4. `JuniperDriver`: Juniper Junos OS EX/QFX/SRX/MX (`juniper_junos` JSON)
+5. `AristaDriver`: Arista EOS / vEOS (`arista_eos` JSON)
+6. `HPProCurveDriver`: HP ProCurve / ArubaOS-S Provision (`hp_procurve`)
+7. `ArubaDriver`: Aruba Instant & HPE Aruba AOS-CX
+8. `MikroTikDriver`: MikroTik RouterOS / CHR (`mikrotik_routeros`)
+9. `FortinetDriver`: Fortinet FortiOS / FortiGate (`ReadOnlyFortinetSSH`)
+10. `PaloAltoDriver`: Palo Alto PAN-OS (`paloalto_panos`)
+11. `OPNsenseDriver`: OPNsense FreeBSD (`Paramiko exec_command`)
+12. `OpenWrtDriver`: OpenWrt (`ubus` / `uci` JSON)
+13. `FRRDriver`: FRRouting (`vtysh -c` on Linux/LXC)
+
+*(Cloud-only controllers like Meraki/UniFi and unmanaged/web-only smart switches are documented passively via LLDP/CDP neighbors, ARP/OUI, HTTP/TLS fingerprinting, and optional `--snmp` enrichment.)*
+
+## 3. Generated Deliverable Bundle (`deliverables/<Target>_<Timestamp>_<site>/`)
+
+- **Topologies**: `L2_network_diagrams.md` (Mermaid), `L3_network_diagrams.md` (Mermaid), `topology_interactive.html` (offline explorer), and `topology_diagrams.vsdx` (native multi-page Microsoft Visio workbook with L2 Physical + L3 Logical tabs and glued connectors).
+- **Audits**: `trunk_vlan_audit.md` + `03_correlated/trunk_mismatches.csv` (`TRK-001`–`TRK-007` native/allowed VLAN, LAG, and QinQ checks); `health_check_report.md` (STP root/blocking, L3 routing checks `RT-001`–`RT-010`, OSPF/EIGRP/IS-IS stuck adjacencies, subnet/mask conflicts, PoE/optics capacity).
+- **Inventories & Cutover**: `asset_inventory.csv`, `bom_hardware_sizing.csv` (`--target-vendor`), `migration_cabling_matrix.csv`, `port_mac_endpoint_mapping.csv`, `Network_Analysis.md`, `cutover_runbook.md`, `validate_cutover.sh`.
+- **Peer Ecosystem Sync (`06_exports/`)**: `--export-netbox` / `--push-netbox` (idempotent NetBox 4.x REST sync), `--export-containerlab` (`.clab.yml`), `--export-inventory` (Ansible, Nornir, Oxidized), `--export-all-peers`, plus offline `--reparse-logs` and `--from-dataset` regeneration.

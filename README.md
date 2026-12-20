@@ -26,6 +26,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   <a href="docs/index.html">
     <img src="https://img.shields.io/badge/Mascot-Spindle%20the%20Spider-5eead4?style=for-the-badge" alt="Mascot: Spindle the Spider" />
   </a>
+  <a href="https://leifdavisson.github.io/net-docu-crawler/llms.txt">
+    <img src="https://img.shields.io/badge/AI_Context-llms.txt-a855f7?style=for-the-badge" alt="llms.txt" />
+  </a>
+  <a href="https://ko-fi.com/leifdavisson">
+    <img src="https://img.shields.io/badge/Ko--fi-Fuel%20the%20Lab-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Sponsor on Ko-fi" />
+  </a>
 </p>
 
 **Net-Docu-Crawler** is a zero-blast-radius, vendor-neutral network discovery, topology stitching, and documentation engine. It queries switches, routers, firewalls, wireless controllers/APs, and virtual routing daemons using strictly read-only operational state commands to produce authoritative Layer 1/2 cabling matrices, Layer 2 & Layer 3 Mermaid diagrams, asset inventories, and health audits.
@@ -194,6 +200,12 @@ See the full 30+ tool comparison (commercial platforms, ITAM/port mappers, GitHu
   ruff check .
   pytest -v
   ```
+
+---
+
+## Sponsorship & Lab Fuel
+
+If **Net-Docu-Crawler** saves your engineering team or MSP hours in the IDF closet during brownfield site audits and network cutovers, consider fueling multi-vendor switch testbeds and exporter R&D on **[Ko-fi (`https://ko-fi.com/leifdavisson`)](https://ko-fi.com/leifdavisson)** — see [`FUNDING.md`](FUNDING.md) for details.
 
 ---
 
